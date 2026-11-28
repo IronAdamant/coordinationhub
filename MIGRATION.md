@@ -92,6 +92,7 @@ Each item has a test in `tests/round6.rs`.
 - **Any call is a heartbeat.** A call that names its caller in `agent_id` (or `from_agent_id`) refreshes that agent's last-seen time and revives a reaped agent. 0.8.0 refreshed it on `heartbeat` only.
 - **`heartbeat <agent>` on the command line registers an unknown agent** and prints `Heartbeat: registered <agent>`. 0.8.0 printed `updated: False`.
 - **Hand-backs.** New tools `hand_back` and `get_hand_backs` (`messages` group), 56 tools in all; handoff rows gain `summary` and `files` (older journals read as before). `acknowledge_handoff` on a hand-back accepts any agent.
+- **`readOnlyHint`.** `tools/list` entries for the 15 pure readers carry `annotations: {readOnlyHint: true}`; 0.8.0 had no annotations.
 - **`coordinationhub ready [--json]`** is new. It is read before the 0.8.0 parser, so the top-level help does not list it.
 - **Server instructions** always carry one when-to-use line (before: none unless a group switch was set). With `MEM_HARNESS_TOOL_PREFIX` set, tool names in descriptions, hints and errors carry the prefix and hints that name a hidden tool are left out.
 

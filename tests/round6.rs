@@ -300,3 +300,88 @@ fn no_hint_names_a_tool_in_a_harness_disabled_group() {
         }
     }
 }
+
+/// Every tool in `tools/list`, with the marked set asserted exactly: a new
+/// tool is not read-only until someone lists it here and in
+/// `engine::READ_ONLY_TOOLS`.
+#[test]
+fn exactly_the_pure_readers_carry_read_only_hint() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let hub = Hub::new("annot");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_coordinationhub"))
+        .args(["serve-mcp", "--storage-dir"])
+        .arg(&hub.store)
+        .arg("--project-root")
+        .arg(&hub.project)
+        .env("COORDINATIONHUB_HOUSEKEEPING", "0")
+        .env_remove("COORDINATIONHUB_TOOLS")
+        .env_remove("COORDINATIONHUB_DISABLE")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let reply = json::parse(String::from_utf8_lossy(&out.stdout).lines().next().unwrap()).unwrap();
+    let tools = reply.get("result").unwrap().get("tools").and_then(Value::as_array).unwrap();
+    assert_eq!(tools.len(), 56);
+    let mut marked: Vec<String> = Vec::new();
+    for tool in tools {
+        let name = tool.get("name").and_then(Value::as_str).unwrap().to_string();
+        if let Some(note) = tool.get("annotations") {
+            assert_eq!(note.get("readOnlyHint"), Some(&Value::Bool(true)), "{name}");
+            marked.push(name);
+        }
+    }
+    marked.sort();
+    let want = [
+        "get_agent_relations", "get_agent_status", "get_agent_tree", "get_available_tasks",
+        "get_conflicts", "get_contention_hotspots", "get_file_agent_map", "get_hand_backs",
+        "get_lock_status", "get_pending_spawns", "is_subagent_stop_requested", "list_agents",
+        "list_locks", "query_tasks", "status",
+    ];
+    assert_eq!(marked, want);
+}
+
+/// Walks every string literal in the server's source that names a tool in a
+/// group the harness switches off (tasks, spawn, diagnostics) and checks the
+/// text an agent would receive no longer names it.
+#[test]
+fn every_message_naming_a_harness_disabled_tool_is_cut() {
+    use coordinationhub::groups::{Surface, GROUPS};
+    let surface = Surface::parse(None, Some("tasks,spawn,diagnostics")).unwrap();
+    let off: Vec<&str> = GROUPS
+        .iter()
+        .filter(|(g, _)| matches!(*g, "tasks" | "spawn" | "diagnostics"))
+        .flat_map(|(_, t)| t.iter().copied().filter(|t| t.contains('_')))
+        .collect();
+    let mut walked = 0;
+    for file in ["act_board", "act_lock", "act_identity", "act_view", "engine", "hooks", "waits", "house"] {
+        let text = std::fs::read_to_string(format!("{}/src/{file}.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let body = text.split("#[cfg(test)]").next().unwrap();
+        for line in body.lines() {
+            for (i, lit) in line.split('"').enumerate() {
+                if i % 2 == 0 || !lit.contains(' ') {
+                    continue;
+                }
+                if off.iter().any(|t| lit.contains(t)) {
+                    walked += 1;
+                    let cut = coordinationhub::names::without_hidden(lit, &surface);
+                    let words = cut.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+                    assert!(
+                        !words.clone().any(|w| off.contains(&w)),
+                        "{file}: still names a hidden tool: {cut}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(walked > 0, "the walk found no message to check");
+}

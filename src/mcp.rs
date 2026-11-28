@@ -319,6 +319,19 @@ fn with_groups(result: Value, surface: &Surface) -> Value {
 }
 
 fn tool_entry(name: &str, schema: &Value) -> Value {
+    let mut entry = tool_entry_plain(name, schema);
+    if crate::engine::READ_ONLY_TOOLS.contains(&name) {
+        if let Value::Object(pairs) = &mut entry {
+            pairs.push((
+                "annotations".into(),
+                json::obj(vec![("readOnlyHint", json::b(true))]),
+            ));
+        }
+    }
+    entry
+}
+
+fn tool_entry_plain(name: &str, schema: &Value) -> Value {
     json::obj(vec![
         ("name", json::s(name)),
         (
@@ -363,7 +376,13 @@ fn adapted(result: Result<Value, String>, surface: Option<&Surface>) -> Result<V
             crate::names::adapt(&mut value, surface);
             Ok(value)
         }
-        Err(err) => Err(crate::names::prefixed(&err, &crate::names::prefix())),
+        Err(err) => {
+            let err = match surface {
+                Some(surface) => crate::names::without_hidden(&err, surface),
+                None => err,
+            };
+            Err(crate::names::prefixed(&err, &crate::names::prefix()))
+        }
     }
 }
 

@@ -1286,23 +1286,35 @@ impl Engine {
     }
 }
 
+/// The tools that change nothing in the store whatever their arguments, and
+/// carry `readOnlyHint` in `tools/list`. The rule: a tool is listed only if
+/// no argument makes it write. A call that names its caller refreshes that
+/// agent's last-seen stamp (the hub's own bookkeeping, not data a reviewer
+/// cares about), so that alone does not disqualify a tool. Tools with a write
+/// mode are left out even when most calls only read: `who` (claim, release,
+/// handoff), `get_notifications` (prune, marks delivery), `manage_messages`,
+/// `manage_work_intents`, `manage_leases`, `manage_dependencies`.
+pub const READ_ONLY_TOOLS: &[&str] = &[
+    "list_agents",
+    "get_hand_backs",
+    "get_agent_relations",
+    "get_lock_status",
+    "list_locks",
+    "get_conflicts",
+    "get_contention_hotspots",
+    "status",
+    "get_agent_status",
+    "get_file_agent_map",
+    "get_agent_tree",
+    "query_tasks",
+    "get_available_tasks",
+    "get_pending_spawns",
+    "is_subagent_stop_requested",
+];
+
 fn read_only(tool: &str, args: &Value) -> bool {
     match tool {
-        "list_agents"
-        | "get_hand_backs"
-        | "get_agent_relations"
-        | "get_lock_status"
-        | "list_locks"
-        | "get_conflicts"
-        | "get_contention_hotspots"
-        | "status"
-        | "get_agent_status"
-        | "get_file_agent_map"
-        | "get_agent_tree"
-        | "query_tasks"
-        | "get_available_tasks"
-        | "get_pending_spawns"
-        | "is_subagent_stop_requested" => true,
+        name if READ_ONLY_TOOLS.contains(&name) => true,
         "get_notifications" => {
             args.get("prune_max_age_seconds").is_none()
                 && args.get("prune_max_entries").is_none()

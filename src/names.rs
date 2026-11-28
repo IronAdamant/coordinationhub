@@ -82,6 +82,30 @@ pub fn names_hidden_tool(text: &str, surface: &Surface) -> bool {
         .any(|(_, _, name)| !surface.allows(name))
 }
 
+/// `text` cut before the clause that first names a hidden tool (the clause
+/// starts after the last "; " or ", " before the mention), so an error never
+/// sends an agent to a tool that is switched off.
+pub fn without_hidden(text: &str, surface: &Surface) -> String {
+    let Some((start, _, _)) = mentions(text)
+        .into_iter()
+        .find(|(_, _, name)| !surface.allows(name))
+    else {
+        return text.to_string();
+    };
+    let head = &text[..start];
+    let cut = ["; ", ", "]
+        .iter()
+        .filter_map(|sep| head.rfind(sep))
+        .max()
+        .unwrap_or(0);
+    let kept = head[..cut].trim_end();
+    if kept.is_empty() {
+        text.to_string()
+    } else {
+        kept.to_string()
+    }
+}
+
 /// Fit a reply to this session: `hint` strings that name a hidden tool are
 /// removed, and tool names in `hint`, `error` and `message` text get the
 /// harness prefix.

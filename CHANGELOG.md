@@ -15,6 +15,8 @@ From a field report: with a git worktree per agent the locks never mattered, yet
 - `hand_back` (agent_id, summary, files, to) writes an agent's final report to the store in one call; `get_hand_backs` lists the ones nobody has read, with their text, after a restart. `acknowledge_handoff` marks a hand-back read and any agent may do it (a restarted lead is not the agent it was addressed to). `status` shows `hand_backs_waiting`. Both tools are in the `messages` group; `get-handoffs` shows `summary` and `files` for them.
 - `coordinationhub ready [--json]`: always ready, one line of facts: `3 agents, 1 quiet for 42 min, 0 locks, 2 hand-backs waiting`.
 - The server instructions always say when the hub applies (locks only when agents share a working tree; heartbeat and hand-back always).
+- `tools/list` marks the 15 tools that never write with `annotations.readOnlyHint` (`engine::READ_ONLY_TOOLS`; the exact set is pinned in `tests/round6.rs`). A tool with any write mode is not marked (`who`, `get_notifications`, `manage_*`); the last-seen stamp a named caller gets does not count as a write.
+- An error that would name a tool switched off in this session is cut before that clause.
 - With `MEM_HARNESS_TOOL_PREFIX` set, tool names in hints, errors and descriptions carry the prefix; a hint that names a tool switched off in this session is left out.
 
 ### Changed
