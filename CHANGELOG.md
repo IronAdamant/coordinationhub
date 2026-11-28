@@ -7,9 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Fewer calls per agent turn. `MIGRATION.md` (Changed in 1.4.0) lists each difference from 0.8.0; `tests/lock_batches.rs` has a test for each.
+## [1.4.0] - 2026-11-29
+
+From a field report: with a git worktree per agent the locks never mattered, yet two agents sat stuck for eight hours unseen and a session restart lost four final reports. Tests are in `tests/round6.rs`.
 
 ### Added
+- `hand_back` (agent_id, summary, files, to) writes an agent's final report to the store in one call; `get_hand_backs` lists the ones nobody has read, with their text, after a restart. `acknowledge_handoff` marks a hand-back read and any agent may do it (a restarted lead is not the agent it was addressed to). `status` shows `hand_backs_waiting`. Both tools are in the `messages` group; `get-handoffs` shows `summary` and `files` for them.
+- `coordinationhub ready [--json]`: always ready, one line of facts: `3 agents, 1 quiet for 42 min, 0 locks, 2 hand-backs waiting`.
+- The server instructions always say when the hub applies (locks only when agents share a working tree; heartbeat and hand-back always).
+- `tools/list` marks the 15 tools that never write with `annotations.readOnlyHint` (`engine::READ_ONLY_TOOLS`; the exact set is pinned in `tests/round6.rs`). A tool with any write mode is not marked (`who`, `get_notifications`, `manage_*`); the last-seen stamp a named caller gets does not count as a write.
+- An error that would name a tool switched off in this session is cut before that clause.
+- With `MEM_HARNESS_TOOL_PREFIX` set, tool names in hints, errors and descriptions carry the prefix; a hint that names a tool switched off in this session is left out.
+
+### Changed
+- Any call that carries the agent's own `agent_id` (locks, messages, notifications, handoffs, `who`, `hand_back` and the like) counts as that agent's heartbeat and revives an agent the reaper stopped. Locks are still renewed only by `heartbeat`.
+- `status` and `list_agents` lead with `quiet`: the agents with no call for `stale_timeout` (600 s), most quiet first, as `{agent_id, quiet_for_s, quiet_for: "no call for 42 min"}`. `who` adds `quiet_for` to such agents.
+- The command `heartbeat <agent>` registers the agent when it is unknown and prints one line.
+- Descriptions of `heartbeat`, `status`, `list_agents`, `acquire_lock`, `register_agent` and `acknowledge_handoff` say when each matters.
+
+Fewer calls per agent turn. `MIGRATION.md` (Changed in 1.4.0) lists each difference from 0.8.0; `tests/lock_batches.rs` has a test for each.
+
+### Added: lock lists and restart fields
 - `acquire_lock` and `release_lock` take a list of paths in `document_path` (at most 500). A list is locked in one transaction, all or nothing: if any path is held, none is taken and every holder is named. `best_effort: true` takes the free paths and reports the rest. One path keeps the 0.8.0 reply
 - `acquire-lock` and `release-lock` take several paths before the agent (`acquire-lock a.rs b.rs agent`), and `acquire-lock --best-effort`
 - `register_agent` (and `register`) returns the agent's own live locks (`held_locks`) and its unread messages (`unread_messages`, and the newest 10 in `messages`), so an agent that restarts needs no further calls. The fields appear only when not empty

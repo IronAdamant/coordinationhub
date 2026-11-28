@@ -57,6 +57,8 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "broadcast",
             "acknowledge_broadcast",
             "wait_for_broadcast_acks",
+            "hand_back",
+            "get_hand_backs",
             "wait_for_handoff",
             "acknowledge_handoff",
             "complete_handoff",

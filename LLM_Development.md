@@ -1,5 +1,12 @@
 # LLM_Development.md — CoordinationHub
 
+## 2026-11-29 — 1.4.0: the quiet agent, the hand-back, `ready`
+
+- Checked first: `status` gave counts only; `list_agents` hid agents quiet for 600 s and named them (`stale_hidden`) without how long; no call but `heartbeat` refreshed an agent; the CLI `heartbeat` answered `not_registered` for an unknown agent; a handoff had no text (`broadcast` with `handoff_targets` was the only way to make one, and only `get-handoffs` on the CLI listed them). So the report's "I did not know to ask" was fair: the hub could not answer the questions it was needed for.
+- Calls that name their caller refresh `last_heartbeat` in `Engine::invoke` (`act_identity::CALLER_TOOLS`); tools whose `agent_id` is the subject (`get_agent_status`, `list_locks`) do not. Read-only calls that touch are committed.
+- A hand-back is a handoff row of type `hand_back` with `summary` and `files`; acknowledging one needs no recipient match because the lead after a restart has another id.
+- `cargo fmt` is not clean on main (1,100+ diffs, CI does not check it). Format only new files, never the repo.
+- Windows timing of `coordinationhub heartbeat <agent>` (release build, PowerShell process spawn included): median 38 ms over 20 runs, 56 ms for an agent that registers.
 ## 2026-11-21: lock lists and restart fields in register (1.4.0, unreleased)
 
 - From the MiniSQL A/B run: the hooks lock each changed file with one `acquire-lock` call, and each model-side MCP call costs a full context read. `acquire_lock` / `release_lock` now take a list in `document_path` (the schema type is `["string", "array"]`, so tools/list grows by one property, `best_effort`, and two sentences). A string still gives the 0.8.0 reply.

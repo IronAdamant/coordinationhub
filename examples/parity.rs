@@ -63,13 +63,15 @@ const ALLOWED: &[&str] = &[
     "region lines are inclusive and 1-based",
     "no-op flag help says so",
     "lock lists",
+    "any call is a heartbeat",
+    "heartbeat registers an unknown agent",
 ];
 
 /// Tools in the Rust tools/list that 0.8.0 does not have.
-const RUST_ONLY_TOOLS: &[&str] = &["who", "acknowledge_handoff", "complete_handoff", "cancel_handoff"];
+const RUST_ONLY_TOOLS: &[&str] = &["who", "acknowledge_handoff", "complete_handoff", "cancel_handoff", "hand_back", "get_hand_backs"];
 
 /// The Rust `status.tools` count: 0.8.0's 50 plus RUST_ONLY_TOOLS.
-const RUST_TOOLS: usize = 54;
+const RUST_TOOLS: usize = 56;
 
 /// The 1.1.0 parser additions, removed from Rust CLI output before it is
 /// compared with 0.8.0's: `-V/--version` at the top and `assign-task --force`.
@@ -212,6 +214,18 @@ fn clip(text: &str, max: usize) -> String {
 // ------------------------------------------------------------------
 
 /// Replace `"field": <number>` for time fields with the number's type.
+/// True when the two texts hold the same lines in a different order: since
+/// 1.4.0 any call that names an agent counts as its heartbeat, so
+/// `list_agents`, which sorts by last heartbeat, can list the same agents in
+/// another order.
+fn only_order_differs(left: &str, right: &str) -> bool {
+    let mut a: Vec<&str> = left.lines().collect();
+    let mut b: Vec<&str> = right.lines().collect();
+    a.sort();
+    b.sort();
+    a == b
+}
+
 fn mask_time_literals(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
@@ -710,7 +724,11 @@ fn harness_checks(sides: &Sides, ledger: &mut Ledger) {
             right = right.replace(&rust_count, "\"tools\": 0");
         }
         if mask_time_literals(&left) != mask_time_literals(&right) {
-            ledger.diff(&format!("tool:{name}"), &left, &right);
+            if name == "list_agents" && only_order_differs(&mask_time_literals(&left), &mask_time_literals(&right)) {
+                ledger.note("any call is a heartbeat (tool:list_agents order)", "documented in MIGRATION.md");
+            } else {
+                ledger.diff(&format!("tool:{name}"), &left, &right);
+            }
         }
     }
     py.close();
@@ -737,7 +755,11 @@ fn harness_checks(sides: &Sides, ledger: &mut Ledger) {
             ledger.items.push(format!("{label} exit {} vs {}", left.0, right.0));
         }
         if (left.1.clone(), left.2.clone()) != (right.1.clone(), right.2.clone()) {
-            ledger.diff(&format!("{label} output"), &(left.1 + &left.2), &(right.1 + &right.2));
+            if label == "cli heartbeat" && left.1.contains("updated: False") && right.1.contains("registered root") {
+                ledger.note("heartbeat registers an unknown agent (cli heartbeat)", "documented in MIGRATION.md");
+            } else {
+                ledger.diff(&format!("{label} output"), &(left.1 + &left.2), &(right.1 + &right.2));
+            }
         }
     }
     let help: Vec<String> = vec!["acquire-lock".into(), "--help".into()];
@@ -981,7 +1003,7 @@ fn mcp_scenarios(sides: &Sides, ledger: &mut Ledger) {
             "list_agents" => Some(Documented {
                 title: "list_agents names quiet agents",
                 rust_error: false,
-                rust_prefix: "{\n  \"agents\": [],\n  \"stale_hidden\": [\n    \"kora\"\n  ],\n  \"hint\": ",
+                rust_prefix: "{\n  \"quiet\": [\n    {\n      \"agent_id\": \"kora\",",
                 python_prefix: "{\n  \"agents\": []\n}",
             }),
             "heartbeat" if args.get("agent_id").and_then(Value::as_str) == Some("kora") => Some(Documented {
@@ -1137,6 +1159,10 @@ fn cli_sequence(sides: &Sides, ledger: &mut Ledger) {
                 } else {
                     ledger.diff(&title, &format!("{:?}", left), &format!("{:?}", right));
                 }
+                continue;
+            }
+            if line.starts_with("list-agents") && only_order_differs(&left.1, &right.1) {
+                ledger.note(&format!("any call is a heartbeat ({title} order)"), "documented in MIGRATION.md");
                 continue;
             }
             let command = args[0].as_str();

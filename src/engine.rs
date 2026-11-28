@@ -98,6 +98,9 @@ impl Engine {
         }
         if tool == "who" {
             self.store.begin()?;
+            if let Some(id) = act_identity::caller_of("who", &args) {
+                act_identity::touch(&mut self.store.state, id);
+            }
             let value = self.who(&args);
             let saved = self.store.commit();
             self.store.end();
@@ -108,10 +111,14 @@ impl Engine {
             return self.blocking(tool, &args);
         }
         self.store.begin()?;
+        // Any call that names its agent shows the agent is alive.
+        let beat = act_identity::caller_of(tool, &args)
+            .map(|id| act_identity::touch(&mut self.store.state, id))
+            .unwrap_or(false);
         let result = self.dispatch(tool, &args);
         match result {
             Ok(value) => {
-                let saved = if read_only(tool, &args) {
+                let saved = if read_only(tool, &args) && !beat {
                     Ok(())
                 } else {
                     self.store.commit()
@@ -192,6 +199,12 @@ impl Engine {
                 let mut value = act_identity::list_rows(state, active_only, stale, false);
                 if active_only {
                     with_quiet(&mut value, act_identity::quiet_agents(state, stale), stale);
+                    let rows = act_identity::quiet_rows(state, stale);
+                    if !rows.is_empty() {
+                        if let Value::Object(pairs) = &mut value {
+                            pairs.insert(0, ("quiet".into(), json::arr(rows)));
+                        }
+                    }
                 }
                 value
             }
@@ -503,6 +516,19 @@ impl Engine {
                 opt_i(args, "limit").unwrap_or(50),
             ),
             "manage_work_intents" => self.manage_intents(args)?,
+            "hand_back" => act_board::hand_back(
+                state,
+                need_str(args, "agent_id")?,
+                need_str(args, "summary")?,
+                &opt_strings(args, "files").unwrap_or_default(),
+                opt_str(args, "to"),
+            )?,
+            "get_hand_backs" => act_board::hand_backs(
+                state,
+                opt_bool(args, "include_acknowledged", false),
+                opt_str(args, "from_agent_id"),
+                opt_i(args, "limit").unwrap_or(20),
+            ),
             "wait_for_handoff" => self.wait_handoff(args)?,
             "acknowledge_handoff" => {
                 let id = need_i(args, "handoff_id")?;
@@ -1260,22 +1286,35 @@ impl Engine {
     }
 }
 
+/// The tools that change nothing in the store whatever their arguments, and
+/// carry `readOnlyHint` in `tools/list`. The rule: a tool is listed only if
+/// no argument makes it write. A call that names its caller refreshes that
+/// agent's last-seen stamp (the hub's own bookkeeping, not data a reviewer
+/// cares about), so that alone does not disqualify a tool. Tools with a write
+/// mode are left out even when most calls only read: `who` (claim, release,
+/// handoff), `get_notifications` (prune, marks delivery), `manage_messages`,
+/// `manage_work_intents`, `manage_leases`, `manage_dependencies`.
+pub const READ_ONLY_TOOLS: &[&str] = &[
+    "list_agents",
+    "get_hand_backs",
+    "get_agent_relations",
+    "get_lock_status",
+    "list_locks",
+    "get_conflicts",
+    "get_contention_hotspots",
+    "status",
+    "get_agent_status",
+    "get_file_agent_map",
+    "get_agent_tree",
+    "query_tasks",
+    "get_available_tasks",
+    "get_pending_spawns",
+    "is_subagent_stop_requested",
+];
+
 fn read_only(tool: &str, args: &Value) -> bool {
     match tool {
-        "list_agents"
-        | "get_agent_relations"
-        | "get_lock_status"
-        | "list_locks"
-        | "get_conflicts"
-        | "get_contention_hotspots"
-        | "status"
-        | "get_agent_status"
-        | "get_file_agent_map"
-        | "get_agent_tree"
-        | "query_tasks"
-        | "get_available_tasks"
-        | "get_pending_spawns"
-        | "is_subagent_stop_requested" => true,
+        name if READ_ONLY_TOOLS.contains(&name) => true,
         "get_notifications" => {
             args.get("prune_max_age_seconds").is_none()
                 && args.get("prune_max_entries").is_none()

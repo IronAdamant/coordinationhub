@@ -731,7 +731,7 @@ options:
         args: r#"--version"#,
         columns: None,
         rc: 0,
-        stdout: r#"coordinationhub 1.3.0
+        stdout: r#"coordinationhub 1.4.0
 "#,
         stderr: r#""#,
     },
@@ -739,7 +739,7 @@ options:
         args: r#"-V"#,
         columns: None,
         rc: 0,
-        stdout: r#"coordinationhub 1.3.0
+        stdout: r#"coordinationhub 1.4.0
 "#,
         stderr: r#""#,
     },
@@ -747,7 +747,7 @@ options:
         args: r#"--vers"#,
         columns: None,
         rc: 0,
-        stdout: r#"coordinationhub 1.3.0
+        stdout: r#"coordinationhub 1.4.0
 "#,
         stderr: r#""#,
     },
@@ -755,7 +755,7 @@ options:
         args: r#"-V status"#,
         columns: None,
         rc: 0,
-        stdout: r#"coordinationhub 1.3.0
+        stdout: r#"coordinationhub 1.4.0
 "#,
         stderr: r#""#,
     },

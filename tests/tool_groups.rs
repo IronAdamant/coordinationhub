@@ -5,8 +5,9 @@ use coordinationhub::json::{self, Value};
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-/// The 50 tools of 0.8.0, `who`, and the three handoff tools added in 1.1.0.
-const TOTAL: usize = 54;
+/// The 50 tools of 0.8.0, `who`, the three handoff tools added in 1.1.0,
+/// and `hand_back` and `get_hand_backs` added in 1.4.0.
+const TOTAL: usize = 56;
 
 /// Run `serve-mcp` with the given switches; send initialize, tools/list and
 /// the given tool calls; return every reply line.
@@ -127,7 +128,11 @@ fn default_listing_is_unchanged() {
     let (_, blank) = session(&[("COORDINATIONHUB_TOOLS", "  "), ("COORDINATIONHUB_DISABLE", "")], &[]);
     assert_eq!(names(&plain).len(), TOTAL);
     assert_eq!(names(&plain).last().map(String::as_str), Some("who"));
-    assert_eq!(plain[0].get("result").unwrap().get("instructions"), None);
+    // Unswitched, the instructions say only when the hub applies.
+    assert_eq!(
+        plain[0].get("result").unwrap().get("instructions").and_then(Value::as_str),
+        Some(coordinationhub::mcp::WHEN_TO_USE)
+    );
     // Blank switches count as unset: same bytes.
     assert_eq!(json::dumps(&plain[0]), json::dumps(&blank[0]));
     assert_eq!(json::dumps(&plain[1]), json::dumps(&blank[1]));
@@ -196,7 +201,7 @@ fn active_groups_are_reported_once_switched() {
     let (_, replies) = session(&[("COORDINATIONHUB_TOOLS", "locks")], &[("status", json::obj(vec![]))]);
     let instructions = replies[0].get("result").unwrap().get("instructions").and_then(Value::as_str);
     assert_eq!(
-        instructions,
+        instructions.map(|text| text.lines().next().unwrap_or("")),
         Some(r#"CoordinationHub tool groups on: core, locks; off: tasks, messages, spawn, agents, diagnostics. Change them in AGENTS.md with an agent-tools line "coordinationhub: tools <groups>" or "coordinationhub: disable <groups>"."#)
     );
     let (text, _) = tool_text(&replies[2]);
@@ -277,7 +282,8 @@ fn agents_md_block_chooses_the_groups() {
     assert_eq!(sorted(names(&replies)), sorted(want));
     let instructions = replies[0].get("result").unwrap().get("instructions").and_then(Value::as_str).unwrap();
     assert!(instructions.starts_with("CoordinationHub tool groups on: core, locks, tasks; off: messages, spawn, agents, diagnostics."));
-    assert_eq!(instructions.lines().count(), 1);
+    assert_eq!(instructions.lines().count(), 2);
+    assert_eq!(instructions.lines().last(), Some(coordinationhub::mcp::WHEN_TO_USE));
 }
 
 /// The single-agent setting AGENTS.md and README.md document: with one
@@ -343,7 +349,7 @@ fn file_mistakes_are_warnings_not_failures() {
     assert_eq!(listed.len(), TOTAL - group("spawn").len());
     let instructions = replies[0].get("result").unwrap().get("instructions").and_then(Value::as_str).unwrap();
     let lines: Vec<&str> = instructions.lines().collect();
-    assert_eq!(lines.len(), 3);
+    assert_eq!(lines.len(), 4);
     assert_eq!(
         lines[0],
         r#"AGENTS.md agent-tools: unknown group "lokcs" for coordinationhub; groups: core, locks, tasks, messages, spawn, agents, diagnostics"#
@@ -439,7 +445,7 @@ fn this_repos_agents_md_examples_switch_nothing() {
     let surface = Surface::resolve(&EnvSwitches::parse(None, None).unwrap(), Some(&text));
     assert!(!surface.configured());
     assert_eq!(surface.exposed(), TOTAL);
-    // The server run on this repo lists every tool and adds no instructions.
+    // The server run on this repo lists every tool and adds only the when-to-use line.
     let base = scratch();
     let mut child = Command::new(env!("CARGO_BIN_EXE_coordinationhub"))
         .arg("serve-mcp")
@@ -463,6 +469,9 @@ fn this_repos_agents_md_examples_switch_nothing() {
     }
     let out = child.wait_with_output().unwrap();
     let replies: Vec<Value> = String::from_utf8_lossy(&out.stdout).lines().map(|line| json::parse(line).unwrap()).collect();
-    assert_eq!(replies[0].get("result").unwrap().get("instructions"), None);
+    assert_eq!(
+        replies[0].get("result").unwrap().get("instructions").and_then(Value::as_str),
+        Some(coordinationhub::mcp::WHEN_TO_USE)
+    );
     assert_eq!(names(&replies).len(), TOTAL);
 }

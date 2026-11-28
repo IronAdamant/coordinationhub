@@ -2,7 +2,7 @@
 
 A shared board for coding agents working on the same project. It records who is working, who holds which file, which tasks are open, claimed, done or handed off, and lets agents message and wait on each other. Agents use it through MCP (stdio) or the command line; a small HTTP server shows a live dashboard.
 
-It is one Rust binary built from the standard library only: no crates, nothing to install at run time. It replaces the Python 0.8.0 program (kept at the tag `pre-rust-python-legacy`) with the same tools, commands and replies; `MIGRATION.md` lists the deliberate differences. Version 1.1.0 makes task claims safe under concurrency, adds explicit handoff tools and sends compact replies; 1.2.0 keeps locks alive while their holder heartbeats, reports lapsed locks, and stops long waits from holding up other calls; 1.3.0 reads requests as strict JSON, recovers from an unfinished journal write, drops old events and compacts the journal, and hardens the HTTP server and its token (see the changelog). `coordinationhub --version` prints the installed version.
+It is one Rust binary built from the standard library only: no crates, nothing to install at run time. It replaces the Python 0.8.0 program (kept at the tag `pre-rust-python-legacy`) with the same tools, commands and replies; `MIGRATION.md` lists the deliberate differences. Version 1.1.0 makes task claims safe under concurrency, adds explicit handoff tools and sends compact replies; 1.2.0 keeps locks alive while their holder heartbeats, reports lapsed locks, and stops long waits from holding up other calls; 1.3.0 reads requests as strict JSON, recovers from an unfinished journal write, drops old events and compacts the journal, and hardens the HTTP server and its token; 1.4.0 shows which agents have gone quiet, counts every call that names an agent as its heartbeat, adds `hand_back` so an agent's final report survives a restart, and adds `coordinationhub ready` (see the changelog). `coordinationhub --version` prints the installed version.
 
 ## Install
 
@@ -111,16 +111,24 @@ Measured on 5 November 2026 on a Windows 11 desktop: unmodified Python 0.8.0 (CP
 | lock x100 | 1.8191 | 0.1246 |
 | get_agent_tree x20 after 100 agents | 3.2875 | 0.2107 |
 
+## When the hub applies
+
+- **Locks and claims** matter when several agents edit one working tree. With a git worktree for each agent nothing is shared, and locks do nothing.
+- **Heartbeat and hand-back** matter in every setup. Any call that carries your `agent_id` counts as a heartbeat, so an agent does not have to remember one. `status` and `list_agents` lead with the agents that have gone quiet (`quiet`: who, and "no call for 42 min", most quiet first), which is how a lead sees two stuck agents. A hook can send `coordinationhub heartbeat <agent>`: it registers an unknown agent, takes tens of milliseconds and prints one line.
+- **Hand back your work so it survives a restart.** Before its final message an agent calls `hand_back` once with a summary and the paths of its files. A lead that restarted calls `get_hand_backs` to read what is waiting, then `acknowledge_handoff` on each (any agent may acknowledge a hand-back). `status` shows `hand_backs_waiting`.
+- `coordinationhub ready [--json]` prints one line such as `3 agents, 1 quiet for 42 min, 0 locks, 2 hand-backs waiting`; the hub is always ready.
+- Behind Mem-Harness (`MEM_HARNESS_TOOL_PREFIX`, for example `hub_`) tool names in hints and descriptions carry the prefix, and a hint that names a tool switched off in this session is left out.
+
 ## Tool groups
 
-The MCP server exposes 54 tools in seven groups. An agent that only needs part of them can switch the rest off in the client's `env` block; the CLI is not affected. `locks`, `tasks` and `messages` are the names the IronAdamant tools share for overlapping features, so one word means the same thing in every tool.
+The MCP server exposes 56 tools in seven groups. An agent that only needs part of them can switch the rest off in the client's `env` block; the CLI is not affected. `locks`, `tasks` and `messages` are the names the IronAdamant tools share for overlapping features, so one word means the same thing in every tool.
 
 | Group | Tools | Overlaps with |
 | --- | --- | --- |
 | `core` (always on) | `register_agent`, `heartbeat`, `deregister_agent`, `list_agents`, `status` | |
 | `locks` | `acquire_lock`, `release_lock`, `refresh_lock`, `get_lock_status`, `list_locks`, `admin_locks`, `wait_for_locks`, `get_conflicts`, `get_contention_hotspots`, `manage_work_intents`, `acquire_coordinator_lease`, `manage_leases`, `who` | Chisel locks, Trammel step claims |
 | `tasks` | `create_task`, `create_subtask`, `assign_task`, `update_task_status`, `query_tasks`, `get_available_tasks`, `wait_for_task`, `task_failures`, `manage_dependencies` | Trammel plans |
-| `messages` | `send_message`, `manage_messages`, `broadcast`, `acknowledge_broadcast`, `wait_for_broadcast_acks`, `acknowledge_handoff`, `complete_handoff`, `cancel_handoff`, `wait_for_handoff`, `notify_change`, `get_notifications` | |
+| `messages` | `send_message`, `manage_messages`, `broadcast`, `acknowledge_broadcast`, `wait_for_broadcast_acks`, `hand_back`, `get_hand_backs`, `acknowledge_handoff`, `complete_handoff`, `cancel_handoff`, `wait_for_handoff`, `notify_change`, `get_notifications` | |
 | `spawn` | `spawn_subagent`, `report_subagent_spawned`, `get_pending_spawns`, `await_subagent_registration`, `request_subagent_deregistration`, `is_subagent_stop_requested`, `await_subagent_stopped`, `await_agent` | |
 | `agents` | `get_agent_relations`, `get_agent_tree`, `get_agent_status`, `update_agent_status`, `get_file_agent_map` | |
 | `diagnostics` | `scan_project`, `load_coordination_spec`, `run_assessment` | |

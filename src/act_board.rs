@@ -1861,6 +1861,8 @@ pub fn record_handoff(
         created_at: util::now(),
         acknowledged_at: None,
         completed_at: None,
+        summary: None,
+        files: None,
     });
     for target in targets {
         let payload = json::obj(vec![
@@ -1876,6 +1878,136 @@ pub fn record_handoff(
     ])
 }
 
+/// The longest summary `hand_back` stores, in characters.
+pub const MAX_HAND_BACK_CHARS: usize = 20_000;
+
+/// An agent's hand-back: its summary and where its files are, written to the
+/// store in one call so a restarted lead can still read it. It is a handoff
+/// of type `hand_back`, addressed to `to` (default: the agent's parent).
+pub fn hand_back(
+    state: &mut State,
+    from: &str,
+    summary: &str,
+    files: &[String],
+    to: Option<&str>,
+) -> Result<Value, String> {
+    let chars = summary.chars().count();
+    if summary.trim().is_empty() {
+        return Err(
+            "hand_back: summary is empty; say what you did and what is left, in a few lines".into(),
+        );
+    }
+    if chars > MAX_HAND_BACK_CHARS {
+        return Err(format!(
+            "hand_back: summary is {chars} characters; the limit is {MAX_HAND_BACK_CHARS}. Put the long text in a file and list that file in files"
+        ));
+    }
+    let to = to
+        .map(str::to_string)
+        .or_else(|| state.agent(from).and_then(|agent| agent.parent_id.clone()));
+    let targets: Vec<String> = to.into_iter().collect();
+    let id = state.next("handoffs");
+    state.handoffs.push(Handoff {
+        id,
+        from_agent_id: from.into(),
+        to_agents: json::dumps(&json::string_list(&targets)),
+        document_path: None,
+        handoff_type: "hand_back".into(),
+        status: "pending".into(),
+        created_at: util::now(),
+        acknowledged_at: None,
+        completed_at: None,
+        summary: Some(summary.to_string()),
+        files: Some(json::dumps(&json::string_list(files))),
+    });
+    state.record_event(
+        "handoff.hand_back",
+        json::obj(vec![
+            ("handoff_id", json::i(id)),
+            ("agent_id", json::s(from)),
+        ]),
+    );
+    for target in &targets {
+        let payload = json::obj(vec![
+            ("handoff_id", json::i(id)),
+            ("handoff_type", json::s("hand_back")),
+        ]);
+        let _ = send_message(state, from, target, "handoff", Some(&payload), None, false);
+    }
+    Ok(json::obj(vec![
+        ("recorded", json::b(true)),
+        ("handoff_id", json::i(id)),
+        ("to", json::string_list(&targets)),
+    ]))
+}
+
+/// Hand-backs nobody has acknowledged yet.
+pub fn hand_backs_waiting(state: &State) -> i64 {
+    state
+        .handoffs
+        .iter()
+        .filter(|row| row.handoff_type == "hand_back" && row.status == "pending")
+        .count() as i64
+}
+
+/// The hand-backs with their text, newest first: the waiting ones, or with
+/// `include_acknowledged` every one that is not cancelled.
+pub fn hand_backs(
+    state: &State,
+    include_acknowledged: bool,
+    from: Option<&str>,
+    limit: i64,
+) -> Value {
+    let now = util::now();
+    let mut rows: Vec<&Handoff> = state
+        .handoffs
+        .iter()
+        .filter(|row| row.handoff_type == "hand_back")
+        .filter(|row| {
+            if include_acknowledged {
+                row.status != "cancelled"
+            } else {
+                row.status == "pending"
+            }
+        })
+        .filter(|row| from.map(|id| row.from_agent_id == id).unwrap_or(true))
+        .collect();
+    rows.sort_by(|a, b| {
+        b.created_at
+            .partial_cmp(&a.created_at)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let total = rows.len() as i64;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .take(crate::util::sql_limit(limit))
+        .map(|row| {
+            json::obj(vec![
+                ("handoff_id", json::i(row.id)),
+                ("from_agent_id", json::s(&row.from_agent_id)),
+                (
+                    "to",
+                    json::parse_stored(&row.to_agents).unwrap_or_else(|_| json::arr(vec![])),
+                ),
+                ("summary", json::opt_string(&row.summary)),
+                (
+                    "files",
+                    row.files
+                        .as_deref()
+                        .and_then(|raw| json::parse_stored(raw).ok())
+                        .unwrap_or_else(|| json::arr(vec![])),
+                ),
+                ("status", json::s(&row.status)),
+                ("age_s", json::i((now - row.created_at).max(0.0) as i64)),
+            ])
+        })
+        .collect();
+    json::obj(vec![
+        ("hand_backs", json::arr(items)),
+        ("count", json::i(total)),
+    ])
+}
+
 pub fn ack_handoff(state: &mut State, handoff_id: i64, agent_id: &str) -> Value {
     let Some(pos) = state.handoffs.iter().position(|row| row.id == handoff_id) else {
         return json::obj(vec![
@@ -1884,6 +2016,33 @@ pub fn ack_handoff(state: &mut State, handoff_id: i64, agent_id: &str) -> Value 
             ("handoff_id", json::i(handoff_id)),
         ]);
     };
+    // A hand-back is read by whoever leads now, which after a restart is not
+    // the agent it was addressed to: any agent may acknowledge it.
+    if state.handoffs[pos].handoff_type == "hand_back" && state.handoffs[pos].status == "pending" {
+        let now = util::now();
+        state.handoffs[pos].status = "acknowledged".into();
+        state.handoffs[pos].acknowledged_at = Some(now);
+        state.handoff_acks.push(HandoffAck {
+            handoff_id,
+            agent_id: agent_id.into(),
+            acknowledged_at: now,
+        });
+        state.record_event(
+            "handoff.ack",
+            json::obj(vec![
+                ("handoff_id", json::i(handoff_id)),
+                ("agent_id", json::s(agent_id)),
+            ]),
+        );
+        return json::obj(vec![
+            ("acknowledged", json::b(true)),
+            ("handoff_id", json::i(handoff_id)),
+            ("agent_id", json::s(agent_id)),
+            ("status", json::s("acknowledged")),
+            ("acks", json::i(1)),
+            ("expected", json::i(1)),
+        ]);
+    }
     let targets = json::parse_stored(&state.handoffs[pos].to_agents)
         .ok()
         .and_then(|v| {
@@ -2115,7 +2274,7 @@ pub fn handoff_rows(state: &State, status: Option<&str>, from: Option<&str>, lim
         .into_iter()
         .take(crate::util::sql_limit(limit))
         .map(|row| {
-            json::obj(vec![
+            let mut item = vec![
                 ("id", json::i(row.id)),
                 ("from_agent_id", json::s(&row.from_agent_id)),
                 (
@@ -2140,7 +2299,18 @@ pub fn handoff_rows(state: &State, status: Option<&str>, from: Option<&str>, lim
                         None => json::null(),
                     },
                 ),
-            ])
+            ];
+            if row.handoff_type == "hand_back" {
+                item.push(("summary", json::opt_string(&row.summary)));
+                item.push((
+                    "files",
+                    row.files
+                        .as_deref()
+                        .and_then(|raw| json::parse_stored(raw).ok())
+                        .unwrap_or_else(|| json::arr(vec![])),
+                ));
+            }
+            json::obj(item)
         })
         .collect();
     let count = rows.len() as i64;
@@ -2211,7 +2381,17 @@ pub fn system_status(state: &State, graph_loaded: bool, tool_count: i64) -> Valu
         .iter()
         .filter(|agent| agent.status == "active" && agent.last_heartbeat > now - 600.0)
         .count() as i64;
-    json::obj(vec![
+    let mut pairs = Vec::new();
+    // The agents that have gone quiet lead, most quiet first.
+    let quiet = crate::act_identity::quiet_rows(state, 600.0);
+    if !quiet.is_empty() {
+        pairs.push(("quiet", json::arr(quiet)));
+    }
+    let waiting = hand_backs_waiting(state);
+    if waiting > 0 {
+        pairs.push(("hand_backs_waiting", json::i(waiting)));
+    }
+    pairs.extend(vec![
         ("registered_agents", json::i(registered)),
         ("active_agents", json::i(active)),
         ("active_locks", json::i(state.locks.len() as i64)),
@@ -2223,5 +2403,6 @@ pub fn system_status(state: &State, graph_loaded: bool, tool_count: i64) -> Valu
         ("owned_files", json::i(state.ownership.len() as i64)),
         ("graph_loaded", json::b(graph_loaded)),
         ("tools", json::i(tool_count)),
-    ])
+    ]);
+    json::obj(pairs)
 }

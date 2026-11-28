@@ -162,6 +162,10 @@ pub struct Handoff {
     pub created_at: f64,
     pub acknowledged_at: Option<f64>,
     pub completed_at: Option<f64>,
+    /// What a `hand_back` row says (None for other handoffs).
+    pub summary: Option<String>,
+    /// Where the files of a `hand_back` are: a JSON list of paths.
+    pub files: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1221,6 +1225,8 @@ fn hash_handoff(row: &Handoff) -> u64 {
         hash_f(row.created_at),
         row.acknowledged_at.map(hash_f).unwrap_or(0),
         row.completed_at.map(hash_f).unwrap_or(0),
+        hash_opt(&row.summary),
+        hash_opt(&row.files),
     ])
 }
 fn hash_fail(row: &Failure) -> u64 {
@@ -2193,6 +2199,8 @@ fn encode_handoff(row: &Handoff) -> Value {
         ("created_at", num(row.created_at)),
         ("acknowledged_at", opt_f(row.acknowledged_at)),
         ("completed_at", opt_f(row.completed_at)),
+        ("summary", json::opt_string(&row.summary)),
+        ("files", json::opt_string(&row.files)),
     ])
 }
 
@@ -2505,6 +2513,8 @@ fn decode_handoff(v: &Value) -> Result<Handoff, String> {
         created_at: num_f(v, "created_at"),
         acknowledged_at: opt_num(v, "acknowledged_at"),
         completed_at: opt_num(v, "completed_at"),
+        summary: opt_str(v, "summary"),
+        files: opt_str(v, "files"),
     })
 }
 fn decode_hack(v: &Value) -> Result<HandoffAck, String> {
