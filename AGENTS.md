@@ -46,6 +46,7 @@ On Windows the binary is `target/release/coordinationhub.exe`; pass that path. C
 - `src/cli_cmds.rs`: command-line arguments to tool arguments. `src/cli_text.rs`: the readable output, matching 0.8.0's printers.
 - `src/engine.rs`: `Engine::open` finds the project root and store and loads the coordination spec; `Engine::call` (MCP, with schema checks) and `call_cli` dispatch each tool, plus the additive `who`.
 - `src/validate.rs`: argument checks against `assets/tools.json`, with 0.8.0's error text.
+- `src/names.rs`: the harness's tool prefix (`MEM_HARNESS_TOOL_PREFIX`) and the rule that a hint naming a switched-off tool is left out. `src/ready.rs`: `coordinationhub ready [--json]`.
 - `src/groups.rs`: the MCP tool groups and their switches (see Choosing groups).
 - `src/mcp.rs`: the stdio JSON-RPC server: newline frames or `Content-Length` frames, each at most 1,000,000 bytes.
 - `src/http.rs`: `serve` and `serve-sse`: `POST /call`, the `/events` stream and the dashboard; Host, Origin and Content-Type checks, the bearer token, connection and time limits.
@@ -56,11 +57,11 @@ On Windows the binary is `target/release/coordinationhub.exe`; pass that path. C
 - `src/json.rs`: the strict JSON parser and the writers. Read anything that comes back from the store with `parse_journal` (journal lines) or `parse_stored` (JSON text kept inside rows), never `parse`.
 - `src/rand.rs`: the operating system's random bytes through FFI, for the HTTP token.
 - `src/util.rs`: clock, local and UTC time stamps, paths, size limits, and the cross-process file lock (`flock`, `LockFileEx`).
-- `src/act_identity.rs`: register, heartbeat, deregister, lineage, reaping quiet agents.
+- `src/act_identity.rs`: register, heartbeat (and `touch`, which counts any call that names its agent as a heartbeat), deregister, lineage, reaping quiet agents, the quiet list.
 - `src/act_lock.rs`: locks and regions, conflicts, change notifications.
 - `src/act_board.rs`: tasks, messages, work intents, dependencies, the coordinator lease, spawns, broadcasts, handoffs.
 - `src/act_view.rs`: status, the coordination spec and graph, project scan, agent trees, assessment, `who` claims, dashboard rows.
-- `assets/tools.json`: the 53 tool schemas and descriptions plus `tools_version`. `assets/dashboard.html`: the self-contained dashboard page. `assets/monitor_skill.md`: the skill `init --monitor-skill` installs.
+- `assets/tools.json`: the 55 tool schemas and descriptions plus `tools_version`. `assets/dashboard.html`: the self-contained dashboard page. `assets/monitor_skill.md`: the skill `init --monitor-skill` installs.
 - `examples/parity.rs` and `examples/bench.rs`: compare and time this binary against 0.8.0. `examples/check_zero_deps.rs` and `examples/check_no_todos.rs`: the CI checks. `examples/gen_docs.rs`, `examples/propose_stale_phrases.rs`, `examples/update_dispatch_floor.rs` and `examples/pyport/`: ports of 0.8.0's documentation tools; they read a Python tree (pass `--root`), not this one.
 - `tests/`: integration tests that drive the library or the built binary; `tests/common/` holds the shared helpers and `tests/common/dashboard_harness.js` (runs the dashboard script under `node` when one is installed). `tests/doc_paths.rs` fails when this file names a path that is not in the tree.
 
@@ -75,14 +76,14 @@ On Windows the binary is `target/release/coordinationhub.exe`; pass that path. C
 
 ## Choosing groups
 
-The 54 MCP tools come in seven groups (`GROUPS` in `src/groups.rs`; `assets/tools.json` has 53 schemas, and `who` is added by the engine). `core` is always on. The agent working on a project picks the rest in the project's `AGENTS.md`: one line per agent tool in the first fenced block whose info string is `agent-tools`. `coordinationhub: tools <groups>` keeps only those groups plus `core`; `coordinationhub: disable <groups>` hides some. Tool names work as well as group names. The server rereads the file on the next request and tells the client the tool list changed, so no restart is needed. `COORDINATIONHUB_TOOLS` and `COORDINATIONHUB_DISABLE` in the client's `env` override the matching line. A mistake in the file is reported in the `initialize` instructions and by `status` (`tool_groups_warning`); it never stops the server. The command line is not affected.
+The 56 MCP tools come in seven groups (`GROUPS` in `src/groups.rs`; `assets/tools.json` has 55 schemas, and `who` is added by the engine). `core` is always on. The agent working on a project picks the rest in the project's `AGENTS.md`: one line per agent tool in the first fenced block whose info string is `agent-tools`. `coordinationhub: tools <groups>` keeps only those groups plus `core`; `coordinationhub: disable <groups>` hides some. Tool names work as well as group names. The server rereads the file on the next request and tells the client the tool list changed, so no restart is needed. `COORDINATIONHUB_TOOLS` and `COORDINATIONHUB_DISABLE` in the client's `env` override the matching line. A mistake in the file is reported in the `initialize` instructions and by `status` (`tool_groups_warning`); it never stops the server. The command line is not affected.
 
 | Group | Tools | For |
 | --- | ---: | --- |
 | `core` | 5 | register, heartbeat, deregister, list agents, status |
 | `locks` | 13 | file locks, the coordinator lease, work intents, `who` claims |
 | `tasks` | 9 | the task board: dependencies, assignment, waits, failures |
-| `messages` | 11 | messages, broadcasts, handoffs, change notifications |
+| `messages` | 13 | messages, broadcasts, handoffs, hand-backs, change notifications |
 | `spawn` | 8 | the sub-agent spawn registry |
 | `agents` | 5 | lineage, agent status, the file-to-agent map |
 | `diagnostics` | 3 | project scan, coordination spec, assessment |

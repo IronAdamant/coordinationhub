@@ -84,6 +84,17 @@ Each item was found by Specula's M5 lanes and has a test in `tests/m5_fixes.rs`;
 - **Readable output.** `release-lock` and `refresh-lock` print the `error` sentence under `FAILED: expired`; `deregister` adds `Locks already expired: N` when there were any.
 - **Descriptions.** Tool descriptions say when to use each tool (for example `acquire_lock`: before editing a file other agents may also edit) and that waits are capped. `tools_version` is `1.2.0`.
 
+### Changed in 1.4.0 for agents
+
+Each item has a test in `tests/round6.rs`.
+
+- **Quiet agents lead.** `status` and `list_agents` put `quiet` first when an agent has had no call for `stale_timeout` seconds; `status` adds `hand_backs_waiting` when above zero; `who` rows add `quiet_for`. 0.8.0 had only `stale_hidden`.
+- **Any call is a heartbeat.** A call that names its caller in `agent_id` (or `from_agent_id`) refreshes that agent's last-seen time and revives a reaped agent. 0.8.0 refreshed it on `heartbeat` only.
+- **`heartbeat <agent>` on the command line registers an unknown agent** and prints `Heartbeat: registered <agent>`. 0.8.0 printed `updated: False`.
+- **Hand-backs.** New tools `hand_back` and `get_hand_backs` (`messages` group), 56 tools in all; handoff rows gain `summary` and `files` (older journals read as before). `acknowledge_handoff` on a hand-back accepts any agent.
+- **`coordinationhub ready [--json]`** is new. It is read before the 0.8.0 parser, so the top-level help does not list it.
+- **Server instructions** always carry one when-to-use line (before: none unless a group switch was set). With `MEM_HARNESS_TOOL_PREFIX` set, tool names in descriptions, hints and errors carry the prefix and hints that name a hidden tool are left out.
+
 ### Changed in 1.3.0 for agents
 
 Locks, hooks and CLI output. Each item below has a test in `tests/locks_hooks_cli.rs`; the parity harness checks the 0.8.0 side of the region rules.

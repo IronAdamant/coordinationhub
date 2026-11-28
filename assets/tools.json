@@ -1,8 +1,8 @@
 {
-  "tools_version": "1.3.0",
+  "tools_version": "1.4.0",
   "tools": {
     "register_agent": {
-      "description": "Join the hub at the start of your work, before taking locks or tasks: returns who else is active, which files are locked and recent changes. Pass worktree_root when you work in your own git worktree.",
+      "description": "Join the hub at the start of your work, before taking locks or tasks: returns who else is active, which files are locked and recent changes. Pass worktree_root when you work in your own git worktree. Locks matter only when agents share one working tree; heartbeat and hand_back matter always.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -32,7 +32,7 @@
       }
     },
     "heartbeat": {
-      "description": "Call between steps (every 30 s to a few minutes, and before and after a long build or test run). It keeps you listed as active and renews your locks that have less than half their TTL left, so a lock lasts as long as you keep heartbeating. The reply lists locks_renewed, locks_expiring (will run out before the next heartbeat) and locks_expired (ran out before a heartbeat could renew them: acquire_lock again). A heartbeat brings back an agent the reaper marked stale (revived: true).",
+      "description": "Say you are alive during a long silence (before and after a long build or test run). Any hub call that carries your agent_id already counts as a heartbeat, so you need this only when you make no other call. It renews your locks that have less than half their TTL left. The reply lists locks_renewed, locks_expiring and locks_expired (acquire_lock again). It brings back an agent the reaper marked quiet (revived: true). Matters in every setup.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -62,7 +62,7 @@
       }
     },
     "list_agents": {
-      "description": "See who else is working on the project now. By default it hides agents without a heartbeat for stale_timeout seconds; stale_hidden and hint then name them (often busy in a long build). active_only=false lists every agent ever registered.",
+      "description": "Who is working, and who has gone quiet? quiet lists agents with no call for stale_timeout seconds (default 600), most quiet first, with how long; they are hidden from agents (often busy in a long build, or gone). active_only=false lists every agent ever registered.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -105,7 +105,7 @@
       }
     },
     "acquire_lock": {
-      "description": "Before editing a file other agents may also edit (shared modules, lib.rs, Cargo.toml), lock it so nobody overwrites your change; grep cannot tell you who is about to edit a file. Pass region_start and region_end (inclusive, 1-based line numbers, both or neither) to lock only those lines: 10-20 and 20-30 overlap on line 20. Shared locks allow concurrent readers. If another agent holds it the reply names them (or force=true steals it and records a conflict). The TTL (default 300 s) is renewed by your heartbeats, so pick it for a stretch without heartbeats, not for the whole task. retry=true waits with backoff (at most 600 s).",
+      "description": "Only needed when several agents edit one working tree; with a git worktree each, locks do nothing and you can skip them. Before editing a file other agents may also edit (shared modules, lib.rs, Cargo.toml), lock it so nobody overwrites your change; grep cannot tell you who is about to edit a file. Pass region_start and region_end (inclusive, 1-based line numbers, both or neither) to lock only those lines: 10-20 and 20-30 overlap on line 20. Shared locks allow concurrent readers. If another agent holds it the reply names them (or force=true steals it and records a conflict). The TTL (default 300 s) is renewed by your heartbeats, so pick it for a stretch without heartbeats, not for the whole task. retry=true waits with backoff (at most 600 s).",
       "parameters": {
         "type": "object",
         "properties": {
@@ -535,7 +535,7 @@
       }
     },
     "status": {
-      "description": "One-call summary of the hub: agent, lock, notification and conflict counts, and whether a coordination graph is loaded.",
+      "description": "Is anyone stuck? One call: agents that have gone quiet come first (quiet: agent_id, how long, most quiet first), then counts of agents, locks, notifications, conflicts and hand-backs waiting.",
       "parameters": {
         "type": "object",
         "properties": {}
@@ -1178,7 +1178,7 @@
       }
     },
     "acknowledge_handoff": {
-      "description": "Acknowledge a handoff addressed to you. The handoff can be completed once every recipient has acknowledged it.",
+      "description": "Acknowledge a handoff addressed to you (it can be completed once every recipient has), or mark a hand-back from get_hand_backs as read: any agent may do that.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1225,6 +1225,60 @@
         "required": [
           "handoff_id"
         ]
+      }
+    },
+    "hand_back": {
+      "description": "Hand back your work so it survives a restart: call this once before your final message, with a short summary (what you did, what is left) and the paths of the files you made or changed. The lead reads it later with get_hand_backs, even after a session restart. Use it every time, in any setup.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "You"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 20000,
+            "description": "What you did and what is left, in a few lines"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Where your files are (paths)"
+          },
+          "to": {
+            "type": "string",
+            "description": "Who it is for (default: your parent agent)"
+          }
+        },
+        "required": [
+          "agent_id",
+          "summary"
+        ]
+      }
+    },
+    "get_hand_backs": {
+      "description": "Which hand-backs have I not yet read? Lists the work agents handed back with hand_back, with their summary and files, newest first. Call it after a restart, then acknowledge_handoff each one you have read (pass your own agent_id). include_acknowledged=true shows the read ones too.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "include_acknowledged": {
+            "type": "boolean",
+            "default": false,
+            "description": "Also list hand-backs already acknowledged"
+          },
+          "from_agent_id": {
+            "type": "string",
+            "description": "Only this agent's hand-backs"
+          },
+          "limit": {
+            "type": "integer",
+            "default": 20,
+            "description": "At most this many"
+          }
+        }
       }
     },
     "manage_dependencies": {
@@ -1980,6 +2034,23 @@
       "args": [
         "child_agent_id",
         "timeout"
+      ]
+    },
+    "hand_back": {
+      "method": "hand_back",
+      "args": [
+        "agent_id",
+        "summary",
+        "files",
+        "to"
+      ]
+    },
+    "get_hand_backs": {
+      "method": "get_hand_backs",
+      "args": [
+        "include_acknowledged",
+        "from_agent_id",
+        "limit"
       ]
     }
   }

@@ -455,6 +455,107 @@ pub fn quiet_agents(state: &State, stale_timeout: f64) -> Vec<String> {
         .collect()
 }
 
+/// Tools whose `agent_id` (or `from_agent_id`) names the agent making the
+/// call, as opposed to the agent the call is about (`get_agent_status`,
+/// `list_locks`, `admin_locks` and the like).
+pub const CALLER_TOOLS: &[&str] = &[
+    "acquire_lock",
+    "release_lock",
+    "refresh_lock",
+    "broadcast",
+    "acknowledge_broadcast",
+    "notify_change",
+    "get_notifications",
+    "manage_messages",
+    "send_message",
+    "manage_work_intents",
+    "acknowledge_handoff",
+    "wait_for_handoff",
+    "acquire_coordinator_lease",
+    "manage_leases",
+    "hand_back",
+    "who",
+];
+
+/// The agent a call names as its caller, when the tool counts as a sign of
+/// life (see `CALLER_TOOLS`).
+pub fn caller_of<'a>(tool: &str, args: &'a Value) -> Option<&'a str> {
+    if !CALLER_TOOLS.contains(&tool) {
+        return None;
+    }
+    ["agent_id", "from_agent_id", "caller_agent_id"]
+        .iter()
+        .find_map(|key| args.get(key).and_then(Value::as_str))
+        .filter(|id| !id.is_empty())
+}
+
+/// Count a call as a heartbeat: an agent that is known and active has its
+/// last-seen time moved to now; one the reaper stopped for being quiet is
+/// active again. Locks are not renewed (only `heartbeat` does that).
+/// Returns whether anything changed.
+pub fn touch(state: &mut State, agent_id: &str) -> bool {
+    let now = util::now();
+    match state
+        .agent(agent_id)
+        .map(|agent| agent.status.clone())
+        .as_deref()
+    {
+        Some("active") => {
+            if let Some(agent) = state.agent_mut(agent_id) {
+                agent.last_heartbeat = now;
+            }
+            true
+        }
+        Some("stopped") if last_lifecycle(state, agent_id) == Some("agent.reaped") => {
+            if let Some(agent) = state.agent_mut(agent_id) {
+                agent.status = "active".into();
+                agent.last_heartbeat = now;
+            }
+            state.record_event(
+                "agent.revived",
+                json::obj(vec![("agent_id", json::s(agent_id))]),
+            );
+            true
+        }
+        _ => false,
+    }
+}
+
+/// "42 min", "3 h 05 min", "50 s": how long an agent has been quiet.
+pub fn quiet_text(seconds: f64) -> String {
+    let secs = seconds.max(0.0) as i64;
+    if secs < 120 {
+        format!("{secs} s")
+    } else if secs < 7200 {
+        format!("{} min", secs / 60)
+    } else {
+        format!("{} h {:02} min", secs / 3600, (secs % 3600) / 60)
+    }
+}
+
+/// The agents that have gone quiet, most quiet first: `{agent_id, quiet_for_s,
+/// quiet_for}` with `quiet_for` read as "no call for 42 min".
+pub fn quiet_rows(state: &State, stale_timeout: f64) -> Vec<Value> {
+    let now = util::now();
+    let mut rows: Vec<(f64, String)> = quiet_agents(state, stale_timeout)
+        .into_iter()
+        .filter_map(|id| state.agent(&id).map(|a| (now - a.last_heartbeat, id)))
+        .collect();
+    rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    rows.into_iter()
+        .map(|(secs, id)| {
+            json::obj(vec![
+                ("agent_id", json::s(id)),
+                ("quiet_for_s", json::i(secs.max(0.0) as i64)),
+                (
+                    "quiet_for",
+                    json::s(format!("no call for {}", quiet_text(secs))),
+                ),
+            ])
+        })
+        .collect()
+}
+
 fn refresh_claims(state: &mut State, agent_id: &str, now: f64) {
     for claim in &mut state.claims {
         if claim.agent_id == agent_id {

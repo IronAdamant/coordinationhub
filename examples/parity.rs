@@ -65,10 +65,10 @@ const ALLOWED: &[&str] = &[
 ];
 
 /// Tools in the Rust tools/list that 0.8.0 does not have.
-const RUST_ONLY_TOOLS: &[&str] = &["who", "acknowledge_handoff", "complete_handoff", "cancel_handoff"];
+const RUST_ONLY_TOOLS: &[&str] = &["who", "acknowledge_handoff", "complete_handoff", "cancel_handoff", "hand_back", "get_hand_backs"];
 
 /// The Rust `status.tools` count: 0.8.0's 50 plus RUST_ONLY_TOOLS.
-const RUST_TOOLS: usize = 54;
+const RUST_TOOLS: usize = 56;
 
 /// The 1.1.0 parser additions, removed from Rust CLI output before it is
 /// compared with 0.8.0's: `-V/--version` at the top and `assign-task --force`.

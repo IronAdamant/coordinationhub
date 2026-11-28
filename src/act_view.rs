@@ -1768,14 +1768,25 @@ fn who_status(state: &State, now: f64) -> Value {
                 .filter(|claim| claim.agent_id == agent.agent_id)
                 .map(|claim| json::s(&claim.area))
                 .collect();
-            json::obj(vec![
+            let mut row = vec![
                 ("agent_id", json::s(&agent.agent_id)),
                 ("status", json::s(&agent.status)),
                 ("current_task", json::opt_string(&task)),
                 ("locks", json::arr(locks)),
                 ("claims", json::arr(claims)),
                 ("last_heartbeat", json::f(agent.last_heartbeat)),
-            ])
+            ];
+            let silent = now - agent.last_heartbeat;
+            if silent > 600.0 {
+                row.push((
+                    "quiet_for",
+                    json::s(format!(
+                        "no call for {}",
+                        crate::act_identity::quiet_text(silent)
+                    )),
+                ));
+            }
+            json::obj(row)
         })
         .collect();
     let claims: Vec<Value> = state

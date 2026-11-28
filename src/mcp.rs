@@ -149,7 +149,10 @@ pub fn serve(
                     .cloned()
                     .unwrap_or(Value::Object(vec![]));
                 match surface.refusal(&name) {
-                    Some(refusal) => Some(ok(id, content(&refusal, true))),
+                    Some(refusal) => {
+                        let refusal = crate::names::prefixed(&refusal, &crate::names::prefix());
+                        Some(ok(id, content(&refusal, true)))
+                    }
                     None if crate::engine::blocks(&name, &arguments) => {
                         if waits.admit() {
                             threads.push(spawn_wait(&waits, &out, &pending, id, name, arguments));
@@ -160,7 +163,7 @@ pub fn serve(
                     }
                     None => {
                         let mut engine = engine.lock().map_err(|err| err.to_string())?;
-                        let result = reply(engine.call(&name, &arguments));
+                        let result = reply(adapted(engine.call(&name, &arguments), Some(&surface)));
                         Some(ok(id, if name == "status" && surface.configured() {
                             with_groups(result, &surface)
                         } else {
@@ -205,7 +208,7 @@ fn spawn_wait(
     }
     let (waits, out, pending) = (waits.clone(), out.clone(), pending.clone());
     std::thread::spawn(move || {
-        let result = reply(waits.run(&name, &arguments, flag.clone()));
+        let result = reply(adapted(waits.run(&name, &arguments, flag.clone()), None));
         if let Ok(mut pending) = pending.lock() {
             pending.retain(|(item, held)| !(item == &key && Arc::ptr_eq(held, &flag)));
         }
@@ -238,13 +241,24 @@ fn initialize(surface: &Surface) -> Value {
             ]),
         ),
     ]);
-    if surface.configured() {
-        if let Value::Object(pairs) = &mut result {
-            pairs.push(("instructions".into(), json::s(surface.instructions())));
+    if let Value::Object(pairs) = &mut result {
+        let mut text = if surface.configured() {
+            surface.instructions()
+        } else {
+            String::new()
+        };
+        if !text.is_empty() {
+            text.push('\n');
         }
+        text.push_str(WHEN_TO_USE);
+        let text = crate::names::prefixed(&text, &crate::names::prefix());
+        pairs.push(("instructions".into(), json::s(text)));
     }
     result
 }
+
+/// When the hub applies, in the server instructions every client reads.
+pub const WHEN_TO_USE: &str = "Locks matter when several agents edit one working tree; with a git worktree each they do nothing. Heartbeat and hand_back matter always: any call with your agent_id counts as a heartbeat, and hand_back saves your final report so it survives a restart (the lead reads it with get_hand_backs).";
 
 /// Every tool, as listed with neither group switch set.
 pub fn tools_list(engine: &Engine) -> Value {
@@ -257,6 +271,20 @@ pub fn tools_list_for(engine: &Engine, surface: &Surface) -> Value {
     for (name, schema) in &engine.schema.tools {
         if surface.allows(name) {
             tools.push(tool_entry(name, schema));
+        }
+    }
+    let prefix = crate::names::prefix();
+    if !prefix.is_empty() {
+        for tool in tools.iter_mut() {
+            if let Value::Object(pairs) = tool {
+                for (key, item) in pairs.iter_mut() {
+                    if key == "description" {
+                        if let Value::String(text) = item {
+                            *text = crate::names::prefixed(text, &prefix);
+                        }
+                    }
+                }
+            }
         }
     }
     if surface.allows("who") {
@@ -326,6 +354,17 @@ fn who_tool() -> Value {
             ])),
         ])),
     ])
+}
+
+/// A call's result fitted to this session (see `names::adapt`).
+fn adapted(result: Result<Value, String>, surface: Option<&Surface>) -> Result<Value, String> {
+    match result {
+        Ok(mut value) => {
+            crate::names::adapt(&mut value, surface);
+            Ok(value)
+        }
+        Err(err) => Err(crate::names::prefixed(&err, &crate::names::prefix())),
+    }
 }
 
 fn reply(result: Result<Value, String>) -> Value {

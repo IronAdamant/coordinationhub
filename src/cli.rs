@@ -11,6 +11,17 @@ pub fn main(argv: &[String]) -> i32 {
     if argv.first().map(String::as_str) == Some("hook") {
         return run_hook(hook_flags(&argv[1..]));
     }
+    // `ready` is additive too (see MIGRATION.md): one line, always ready.
+    if argv.first().map(String::as_str) == Some("ready") {
+        let flags = hook_flags(&argv[1..]);
+        let as_json = argv.iter().any(|arg| arg == "--json");
+        return crate::ready::run(
+            flags.storage.as_deref(),
+            flags.project.as_deref(),
+            &flags.namespace,
+            as_json,
+        );
+    }
     let parsed = match crate::argparse::parse(argv) {
         Ok(parsed) => parsed,
         Err(exit) => {
@@ -228,6 +239,31 @@ fn run_tool_command(command: &str, flags: Flags) -> i32 {
             return 1;
         }
     };
+    // A hook can send `heartbeat <agent>` for an agent nobody registered: it
+    // joins, so the agent is seen without having to remember to register.
+    let mut joined = false;
+    if command == "heartbeat" {
+        if let Some(id) = payload.get("agent_id").and_then(Value::as_str) {
+            let _ = engine.store.begin();
+            let needs = match engine.store.state.agent(id) {
+                None => true,
+                Some(agent) => {
+                    agent.status == "stopped"
+                        && crate::act_identity::last_lifecycle(&engine.store.state, id)
+                            != Some("agent.reaped")
+                }
+            };
+            engine.store.end();
+            if needs {
+                let args = json::obj(vec![("agent_id", json::s(id))]);
+                if let Err(err) = engine.call_cli("register_agent", &args) {
+                    eprintln!("Error: {err}");
+                    return 1;
+                }
+                joined = true;
+            }
+        }
+    }
     if command == "list-agents" || command == "dashboard" {
         let timeout = flag(&flags, "stale_timeout")
             .and_then(|v| v.parse().ok())
@@ -295,7 +331,11 @@ fn run_tool_command(command: &str, flags: Flags) -> i32 {
             } else {
                 value
             };
-            if flags.json {
+            if joined && !flags.json {
+                let id = flags.positionals.first().map(String::as_str).unwrap_or("");
+                println!("Heartbeat: registered {id}");
+                0
+            } else if flags.json {
                 println!("{}", json::dumps_pretty(&shown));
                 crate::cli_text::exit_code(command, &shown)
             } else {
