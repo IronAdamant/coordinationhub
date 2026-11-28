@@ -116,13 +116,16 @@ fn ids(reply: &Reply, key: &str) -> Vec<String> {
 }
 
 fn workspace() -> (PathBuf, PathBuf) {
+    // The counter keeps two tests that start in the same clock tick apart.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let base = std::env::temp_dir().join(format!(
-        "chub-swarm-{}-{}",
+        "chub-swarm-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
-            .as_nanos()
+            .as_nanos(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let store = base.join("store");
     let project = base.join("project");
