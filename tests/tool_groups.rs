@@ -15,11 +15,16 @@ fn session(env: &[(&str, &str)], calls: &[(&str, Value)]) -> (Output, Vec<Value>
     session_with(env, None, calls)
 }
 
+/// A folder no other test has. The clock alone is not enough: tests run on
+/// several threads, and where the clock ticks in microseconds (macOS on
+/// Intel) two of them got the same name, so one read the other's AGENTS.md.
 fn scratch() -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let base = std::env::temp_dir().join(format!(
-        "chub-groups-{}-{}",
+        "chub-groups-{}-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     std::fs::create_dir_all(base.join("project")).unwrap();
     base
