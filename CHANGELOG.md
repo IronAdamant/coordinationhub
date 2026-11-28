@@ -23,6 +23,13 @@ From a field report: with a git worktree per agent the locks never mattered, yet
 - The command `heartbeat <agent>` registers the agent when it is unknown and prints one line.
 - Descriptions of `heartbeat`, `status`, `list_agents`, `acquire_lock`, `register_agent` and `acknowledge_handoff` say when each matters.
 
+Fewer calls per agent turn. `MIGRATION.md` (Changed in 1.4.0) lists each difference from 0.8.0; `tests/lock_batches.rs` has a test for each.
+
+### Added: lock lists and restart fields
+- `acquire_lock` and `release_lock` take a list of paths in `document_path` (at most 500). A list is locked in one transaction, all or nothing: if any path is held, none is taken and every holder is named. `best_effort: true` takes the free paths and reports the rest. One path keeps the 0.8.0 reply
+- `acquire-lock` and `release-lock` take several paths before the agent (`acquire-lock a.rs b.rs agent`), and `acquire-lock --best-effort`
+- `register_agent` (and `register`) returns the agent's own live locks (`held_locks`) and its unread messages (`unread_messages`, and the newest 10 in `messages`), so an agent that restarts needs no further calls. The fields appear only when not empty
+
 ## [1.3.0] - 2026-11-15
 
 From a line-by-line audit of 1.2.0. `MIGRATION.md` lists each difference from 0.8.0.
@@ -111,7 +118,7 @@ Part C: documents, release tooling and clippy; the tool's behaviour does not cha
 
 ## [1.2.0] - 2026-11-11
 
-From Specula's M5 lanes (about fifteen lane reports). `MIGRATION.md` lists each difference from 0.8.0; `tests/m5_fixes.rs` has a test for each.
+From a large Rust workspace (about fifteen lane reports). `MIGRATION.md` lists each difference from 0.8.0; `tests/m5_fixes.rs` has a test for each.
 
 ### Added
 - `heartbeat` renews the caller's locks that have less than half their TTL left, and reports `locks_renewed`, `locks_expiring` (TTL shorter than the next heartbeat) and `locks_expired` (ran out before a heartbeat could renew them)
@@ -138,7 +145,7 @@ From Specula's M5 lanes (about fifteen lane reports). `MIGRATION.md` lists each 
 
 ## [1.1.1] - 2026-11-05
 
-From the Specula live test (B12).
+From a live test on a large Rust workspace (B12).
 
 ### Fixed
 - `deregister_agent` releases the coordinator lease its agent holds (`lease_released: true`), as 0.8.0 does. It matched the lease name `coordinator` instead of the stored `COORDINATOR_LEADER`, so the lease stayed held until its TTL ran out

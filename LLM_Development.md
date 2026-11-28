@@ -7,6 +7,17 @@
 - A hand-back is a handoff row of type `hand_back` with `summary` and `files`; acknowledging one needs no recipient match because the lead after a restart has another id.
 - `cargo fmt` is not clean on main (1,100+ diffs, CI does not check it). Format only new files, never the repo.
 - Windows timing of `coordinationhub heartbeat <agent>` (release build, PowerShell process spawn included): median 38 ms over 20 runs, 56 ms for an agent that registers.
+## 2026-11-21: lock lists and restart fields in register (1.4.0, unreleased)
+
+- From the MiniSQL A/B run: the hooks lock each changed file with one `acquire-lock` call, and each model-side MCP call costs a full context read. `acquire_lock` / `release_lock` now take a list in `document_path` (the schema type is `["string", "array"]`, so tools/list grows by one property, `best_effort`, and two sentences). A string still gives the 0.8.0 reply.
+- All or nothing is a check before any write, not an undo: `act_lock::acquire_many` runs `blocking_locks` and `scope_violation` (the same helpers `acquire` uses) for every path first, records the denials, and takes nothing if one is blocked. The whole call is one store transaction under `coordination.lock`, so two agents racing for overlapping lists in opposite orders cannot both get part (`concurrent_lists_are_all_or_nothing`). If a path still failed in the write pass, the locks this call created are removed.
+- Relative paths resolve against the working directory, as in 0.8.0, so a normalised path cannot be passed back to `acquire`: `path_list` keeps each path as given beside its normalised form.
+- CLI: `document_path` is `nargs='+'` (`OneOrMore` was already in the argparse port), the agent is the last positional. `+` keeps every 0.8.0 parse (`a.rs --ttl 5 agent`); `*` would not (argparse would give `a.rs` to agent_id). No `--paths-from`: the first path would still be required, which reads badly. The four `acquire-lock` goldens and four new ones were captured from the 0.8.0 parser patched with the additions, on Python 3.12; `examples/parity.rs` strips the additions (`without_lock_lists`) before comparing help and usage.
+- `register_agent`: `held_locks`, `unread_messages` and `messages` (10 newest, left unread) are added only when not empty, so parity of fresh registrations is unchanged; the collision reply carries them too, since a CLI-registered agent that crashed is still `active` under its old pid.
+
+## 2026-11-15: notes no longer name an unannounced workspace
+
+- The 1.1.1 and 1.2.0 notes named a workspace that is not public yet (changelog, migration list, this log, and two test-module comments). They now say "a large Rust workspace". The version entries stay, and the program's behaviour is unchanged.
 
 ## 2026-11-15 — 1.3.0 part C: documents, release tooling, clippy
 
@@ -39,15 +50,15 @@ Part B:
 - The five readable-output bugs came from 0.8.0's renderers reading keys their replies never had. `dashboard` text builds its lists from `list_agents`, `list_locks` and `query_tasks`.
 - `examples/parity.rs`: the region refusals moved from the shared CLI sequence to `region_rules`, and help of `--replica` / `--force-refresh` is compared without its description (`tests/common::without_no_effect_help` does the same for the goldens, which keep 0.8.0's text).
 
-## 2026-11-11 — 1.2.0 lock lapses, waits, quiet agents (Specula M5)
+## 2026-11-11: 1.2.0 lock lapses, waits, quiet agents (a large Rust workspace)
 
-- Root causes, from Specula's own journal (1214 lines, all lanes in one server process): every lane was reaped as stale about ten minutes after registering (cargo builds outlast the 600 s window) and every later heartbeat was refused, so `list_agents` showed `[]`; about 100 of 129 locks were deleted by the housekeeping reaper after their 7200 s TTL with no record, so releases answered `not_locked` / `not_owner` and renderfollow's deregistration counted 1 of 12. The stdio server handled one request at a time with the engine mutex held through waits, so one lane's long poll stalled every other lane's heartbeat and `update_task_status` (all lanes share the lead session's server).
+- Root causes, from a large Rust workspace's journal (1214 lines, all lanes in one server process): every lane was reaped as stale about ten minutes after registering (cargo builds outlast the 600 s window) and every later heartbeat was refused, so `list_agents` showed `[]`; about 100 of 129 locks were deleted by the housekeeping reaper after their 7200 s TTL with no record, so releases answered `not_locked` / `not_owner` and one lane's deregistration counted 1 of 12. The stdio server handled one request at a time with the engine mutex held through waits, so one lane's long poll stalled every other lane's heartbeat and `update_task_status` (all lanes share the lead session's server).
 - Lapses are `lock.expired` hub events (no new journal table, which a 1.1 binary on the same store would refuse); `act_lock::lapses` folds the agent's lock events. `take_locks` is the one place that drops rows and records expiries.
 - `heartbeat` renews locks under half their TTL; `last_lifecycle` (registered/deregistered/reaped/revived events) decides whether a stopped agent may be revived.
 - `waits.rs`: waits run on pooled engines over the same store; `Engine::pause` checks a cancel flag every 100 ms; `blocking()` caps timeouts at `max_wait_s()`. `tests/common` now sends MCP calls one at a time, as agents do.
 - `FileLock` polls a non-blocking lock up to `lock_wait_s()`; `Store::begin` drops the lock when the catch-up read fails; the Windows `LockFileEx` call gets a real `OVERLAPPED`.
 
-## 2026-11-05 — 1.1.1 lease fixes (Specula B12)
+## 2026-11-05: 1.1.1 lease fixes (a live test on a large Rust workspace)
 
 - Deregistration matched the lease name `coordinator`; the stored name is `COORDINATOR_LEADER` (`act_board::COORDINATOR`, now shared). 0.8.0 released the lease, so this restores parity; the harness's new `lease-holder` scenario fails on 1.1.0.
 - `leader()` returns only a live lease and `refresh` refuses an expired one. 0.8.0 showed and renewed lapsed leases although its `get_lease_holder` docstring says otherwise; listed in `MIGRATION.md`. `tests/lease_lifecycle.rs` covers MCP and the three CLI leader views.

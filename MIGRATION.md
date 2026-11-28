@@ -71,7 +71,7 @@ Each item was found in a multi-agent run (a planner and two workers on one store
 
 ### Changed in 1.2.0 for agents
 
-Each item was found by Specula's M5 lanes and has a test in `tests/m5_fixes.rs`; the parity harness checks the 0.8.0 side of each.
+Each item was found on a large Rust workspace and has a test in `tests/m5_fixes.rs`; the parity harness checks the 0.8.0 side of each.
 
 - **Heartbeats renew locks.** `heartbeat` gives every live lock of the caller with less than half its TTL left a fresh TTL (`locked_at` becomes now). 0.8.0 left locks to run out during long builds whatever the agent did. The reply adds, only when non-empty: `locks_renewed` (count), `locks_expiring` (`document_path`, `expires_in_s`: locks whose TTL is shorter than `next_heartbeat_in`), `locks_expired` (`document_path`, `expired_at`) and a `hint`. With nothing to report the reply is 0.8.0's.
 - **Lapsed locks are reported.** When a lock's TTL runs out, the hub records a `lock.expired` event as it drops the row (on reap, release, refresh, heartbeat or deregistration). The holder's `release_lock` and `refresh_lock` then answer `{"released"|"refreshed": false, "reason": "expired", "expired_at", "locked_by"?, "error"}` once, where 0.8.0 answered `not_locked` or `not_owner`, or released the expired row as if it were held. A second call gets 0.8.0's `not_locked`. Taking the lock again, releasing it, `release_by_agent` or deregistration clears the report.
@@ -84,7 +84,7 @@ Each item was found by Specula's M5 lanes and has a test in `tests/m5_fixes.rs`;
 - **Readable output.** `release-lock` and `refresh-lock` print the `error` sentence under `FAILED: expired`; `deregister` adds `Locks already expired: N` when there were any.
 - **Descriptions.** Tool descriptions say when to use each tool (for example `acquire_lock`: before editing a file other agents may also edit) and that waits are capped. `tools_version` is `1.2.0`.
 
-### Changed in 1.4.0 for agents
+### Changed in 1.4.0 for agents: quiet agents, hand-backs, `ready`
 
 Each item has a test in `tests/round6.rs`.
 
@@ -143,6 +143,14 @@ Wire, security and storage. Each item below has a test in `tests/wire_storage.rs
 - **Sharing a store with a 1.2.0 process.** A 1.2.0 binary reads a compacted journal when it starts, and reloads it when its last read was at or past the new file's length; every record in a snapshot is of a kind it knows. A 1.2.0 server that has not read the store since the journal was shorter than the snapshot (housekeeping off, or an idle wait engine) reads from the middle of the new file: its next call fails with a JSON error, or it misses deletions. Upgrade every process on a store together, or run 1.3.0 with `COORDINATIONHUB_COMPACT_MIN_BYTES=0` until then.
 - **Stored payloads stay readable.** A message payload that 1.0 to 1.2 stored with a repeated key or with more than 128 levels of nesting is returned: the last value of a repeated key (as 0.8.0 kept), nesting up to 320 levels. A stored payload that cannot be shown as JSON (deeper, not finite, not JSON) is returned as its stored text with a `payload_unreadable` field that says why. Event payloads, task dependencies and handoff targets are read with the same tolerant reader.
 - **`COORDINATIONHUB_FSYNC=1`** syncs the journal after each commit. The default, no sync, is unchanged since 1.0.
+
+### Changed in 1.4.0 for agents: lock lists
+
+Fewer calls per agent turn: every MCP call costs the agent a full read of its context, and the hooks lock changed files one at a time. Each item below has a test in `tests/lock_batches.rs`; the argparse goldens for the two lock commands were recaptured from the 0.8.0 parser with the additions declared (`tests/argparse_goldens.rs`).
+
+- **Lock lists.** `acquire_lock` and `release_lock` take `document_path` as a string (as in 0.8.0, same reply) or as a list of at most 500 paths. A list is taken in one store transaction and is all or nothing: if any path is held by another agent (or lies outside the agent's declared scope), no path is taken, each denial is recorded as for one path, and the reply names every conflict with its holder. `best_effort: true` takes the free paths and reports the rest. The list reply has `acquired` (true when every path was taken), `mode`, `locked_by` (the agent, or the first holder in the way), `acquired_paths`, `failed_paths`, `conflicts` (each with `document_path`, `locked_by`, `lock_type`, region, `locked_at`, `expires_at`, `worktree`), `expires_at`, `attempts`, and when they apply `scope_violations`, `warnings` (ownership and intent warnings per path) and `hint`. A region applies to a list of one path only. `retry` retries the whole list. The `release_lock` list reply has `released` (true when every path was released), `count`, `released_paths` and `failed` (each path with the reason a single call gives).
+- **On the command line** `acquire-lock` and `release-lock` take one or more paths and then the agent (`acquire-lock a.rs b.rs agent`, usage `document_path [document_path ...] agent_id`), and `acquire-lock --best-effort`. One path gives the 0.8.0 reply; several give the list reply, and `acquire-lock` exits 4 unless every path was taken. The paths and the agent must come together, as argparse groups positionals between flags: `acquire-lock a.rs --ttl 5 agent` still works, `acquire-lock a.rs --ttl 5 b.rs agent` does not. Readable output prints one `LOCKED:` / `RELEASED:` / `FAILED:` line per path.
+- **`register_agent` after a restart.** The reply adds `held_locks` (the agent's own live locks: path, type, region, expiry), and `unread_messages` (the count) with `messages` (the newest 10 unread, in the `manage_messages` shape, left unread). Each is there only when not empty, so a fresh registration replies as 0.8.0 did. A refused registration (`reason: collision`, the agent is still active under another process) carries the same fields. Readable `register` adds `Locks held:` and `Unread messages:` lines when there are any.
 
 ## Config snippets
 
