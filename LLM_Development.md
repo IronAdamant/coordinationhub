@@ -1,5 +1,13 @@
 # LLM_Development.md — CoordinationHub
 
+## 2026-11-29 — 1.4.1: no Python program in the repository
+
+- Owner's decision: the old implementation is not used anywhere any more, and its tag is deleted after this release. Removed: the parity harness, the python-legacy CI job, Python in the benchmark gate, the doc-script ports and `pyport` (about 6,400 lines). They all read or ran the Python tree; none read this one.
+- Kept as fixtures: the argparse goldens (comments now say "recorded", the test is `argparse_errors_and_help_match_the_recorded_goldens`). Lost with the harness: the live comparison of every MCP tool reply, the 69-command CLI sequence, all 75 `--help` texts, the region-rule and prune-count checks against 0.8.0. Only the 31 goldens were ever recorded.
+- Speed gate: `bench` reads `examples/bench_baseline.txt` (1.4.0 CI figures, loops from the file) and allows 3x + 0.02 s; three main-branch runs varied up to 1.6x. On this Windows desktop rows are 10 to 100 times slower, so only CI's verdict counts.
+- `check_no_legacy` walks `.github`, `src`, `tests`, `examples`, `scripts` and the top-level guides (not CHANGELOG/LLM_Development); its needles are split with `concat!` so it does not match itself. `src/act_view.rs` is allowed by path (the YAML error reply names `pip install coordinationhub[yaml]`; the scan skips `.pytest_cache`).
+- Rules in AGENTS.md and CLAUDE.md now say the goldens and tests define behaviour; `src/cli_catalog.rs` is edited by hand with its goldens (it can no longer be regenerated). Fixed in passing: COMPLETE_PROJECT_DOCUMENTATION.md said 53/54 tools (it is 55 schemas, 56 tools).
+
 ## 2026-11-29 — 1.4.0: the quiet agent, the hand-back, `ready`
 
 - Checked first: `status` gave counts only; `list_agents` hid agents quiet for 600 s and named them (`stale_hidden`) without how long; no call but `heartbeat` refreshed an agent; the CLI `heartbeat` answered `not_registered` for an unknown agent; a handoff had no text (`broadcast` with `handoff_targets` was the only way to make one, and only `get-handoffs` on the CLI listed them). So the report's "I did not know to ask" was fair: the hub could not answer the questions it was needed for.

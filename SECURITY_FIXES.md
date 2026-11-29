@@ -42,7 +42,7 @@ From a line-by-line audit of 1.2.0. `CHANGELOG.md` has every 1.3.0 change and `M
 
 ## 0.8.0 (Python): historical
 
-The audit below was made on the Python tree, before the Rust rewrite. Its file names (`.py` modules, `tests/test_*.py`, `scripts/gen_docs.py`) and its `findings/` notes refer to that tree, which is kept at the tag `pre-rust-python-legacy`; none of them exists in this one. The text is unchanged apart from its heading levels.
+The audit below was made on the Python tree, before the Rust rewrite. Its file names (`.py` modules, `tests/test_*.py`, `scripts/gen_docs.py`) and its `findings/` notes refer to that tree, which is not part of this repository; none of them exists in this one. The text is unchanged apart from its heading levels.
 
 ### Security and Correctness Fixes — opus_review_5 audit
 
@@ -53,10 +53,8 @@ The audit below was made on the Python tree, before the Rust rewrite. Its file n
 This file is the **public record of which audit items have been fixed**. Each entry names the item code, a one-line description of the issue category, and (where present) the schema-version or test-suite milestone the fix landed at. Reproduction notes, exploit paths, and per-line scenarios live in the local `findings/opus_review_5_ultrareview/audit_findings.md` (gitignored — see *Visibility note* below).
 
 <!--
-Counts in the scoreboard line below are GEN-managed by `examples/gen_docs.rs` (the port of scripts/gen_docs.py).
-If you find drift here, the pre-commit hook didn't run. Re-run
-`cargo run --release --example gen_docs` to refresh; do not edit the numbers by hand.
-The narrative parentheses around the test delta are prose and stay hand-edited.
+The counts in the scoreboard line below were generated from the Python tree at close-out.
+They are history: nothing regenerates them, and they stay as they are.
 -->
 **Scoreboard at close-out:** <!-- GEN:audit-closed-count -->153<!-- /GEN --> / 168 tier items closed. <!-- GEN:test-count-baseline -->633<!-- /GEN --> → <!-- GEN:test-count -->798<!-- /GEN --> tests (+121 over the cleanup pass; +43 from the post-audit dispatch-coverage follow-up — first 26 added the zero-coverage tools, second 17 came from the audit-of-the-audit pass that found `await_subagent_registration` had only a docstring mention; remainder from the post-self-review follow-ups including the `core.py` facade-shape invariant). Schema at v<!-- GEN:schema-version -->27<!-- /GEN -->.
 

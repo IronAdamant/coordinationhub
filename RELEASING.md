@@ -17,7 +17,7 @@ The version lives in these places; all of them must say X.Y.Z:
 
 `--version` itself prints `env!("CARGO_PKG_VERSION")` (`src/lib.rs`), so it follows `Cargo.toml`. Update `README.md`, `MIGRATION.md` and `LLM_Development.md` in the same pull request when the release changes behaviour.
 
-Merge the pull request only when every CI job is green: tests on six platforms, clippy, `check_zero_deps`, `check_no_todos`, the parity harness against 0.8.0, and `benchmark-gate`.
+Merge the pull request only when every CI job is green: tests on six platforms, clippy, `check_zero_deps`, `check_no_todos`, `check_no_legacy`, and `benchmark-gate`.
 
 ## 2. Check the tree
 

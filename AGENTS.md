@@ -1,22 +1,23 @@
 # AGENTS.md: CoordinationHub
 
-The guide for an agent working on this repository. `README.md` is the user guide, `MIGRATION.md` lists every deliberate difference from 0.8.0, `CHANGELOG.md` the releases.
+The guide for an agent working on this repository. `README.md` is the user guide, `MIGRATION.md` is for users coming from the Python 0.8.0 program, `CHANGELOG.md` the releases.
 
 ## What this is
 
 CoordinationHub is a shared board for coding agents on one project: agent identity and lineage, file locks (whole files or line ranges), a task board with dependencies, work intents, messages, broadcasts, handoffs, a coordinator lease, a sub-agent spawn registry and a live dashboard. Agents reach it over MCP stdio (`coordinationhub serve-mcp`), the command line, or HTTP (`serve`, `serve-sse`).
 
-It is one binary built from the Rust standard library. Version 1.0.0 rewrote the Python 0.8.0 program with the same tools, commands, flags and replies; that tree is kept unchanged at the tag `pre-rust-python-legacy` and is used only as the parity and benchmark reference. There is no Python package, no SQLite and no `pytest` here.
+It is one binary built from the Rust standard library. Version 1.0.0 rewrote the Python 0.8.0 program with the same tools, commands, flags and replies. That program is not part of this repository: nothing here fetches, installs, runs or compares against it (`check_no_legacy` enforces it), and the older Python releases on PyPI are frozen and unsupported. There is no Python package and no SQLite here.
 
 ## Hard rules
 
 - **Std only.** `[dependencies]` and `[dev-dependencies]` stay empty: no crates, no build script, nothing installed at run time. Operating-system calls go through hand-declared FFI, as in `src/util.rs` and `src/rand.rs`. `check_zero_deps` enforces it.
-- **Function parity with 0.8.0.** Every tool, command, flag and reply shape matches 0.8.0. Where 0.8.0 had a bug, return the working result and list it in `MIGRATION.md`. `MIGRATION.md` lists every deliberate difference and nothing else, and `examples/parity.rs` accepts only those (its `ALLOWED` list).
+- **Behaviour is what the tests record.** The goldens in `tests/argparse_goldens.rs` and this repository's own tests define every tool, command, flag and reply shape. A change to any of them is deliberate: it updates the tests and goldens it touches and `CHANGELOG.md`, and `MIGRATION.md` when it differs from what 0.8.0 users knew.
 - **Rust 1.83.** `rust-toolchain.toml` pins 1.83.0 and `Cargo.toml` says `rust-version = "1.83"`. Do not raise either.
-- **Faster than Python on every benchmark row** (`benchmark-gate` in CI).
+- **No slower than the recorded figures.** `benchmark-gate` in CI runs `bench`, which starts only this binary and fails a row that takes longer than three times its figure in `examples/bench_baseline.txt` plus 0.02 s. Replace the figures only with numbers CI printed.
 - **Errors say** what is wrong, which field, what is expected and what to do next. MCP replies are compact JSON (`json::dumps_tight`).
 - **No unfinished markers** in `src/` or `tests/` (`check_no_todos`).
-- **Tests.** Every fix gets a test that fails without it, in the style of `tests/round5.rs` or `tests/wire_storage.rs`. The goldens in `tests/argparse_goldens.rs` were captured from unmodified 0.8.0 on Python 3.12; do not edit them to make a failure pass.
+- **The old program stays out** (`check_no_legacy`, `tests/no_legacy.rs`): no workflow, test, example or script fetches it, installs it or starts a Python interpreter for it, and no guide names its tag. A product use of such text goes in that check's `ALLOWED` list, by path, with its reason.
+- **Tests.** Every fix gets a test that fails without it, in the style of `tests/round5.rs` or `tests/wire_storage.rs`. The goldens in `tests/argparse_goldens.rs` are the answers the command line has always given (recorded once from the 0.8.0 parser); do not edit them to make a failure pass, only with a deliberate, documented change.
 - **Docs travel with the code**: `README.md`, `CHANGELOG.md`, `MIGRATION.md`, the tool descriptions in `assets/tools.json`, this file, and a top entry in `LLM_Development.md` for significant changes.
 
 ## Before a pull request
@@ -26,15 +27,12 @@ cargo test --release
 cargo clippy --all-targets -- -D warnings      # rustup component add clippy --toolchain 1.83.0
 cargo run --release --example check_zero_deps   # no crates, no build script
 cargo run --release --example check_no_todos    # no unfinished markers
-# Python 0.8.0 reference (CI runs both on Linux):
-git fetch origin tag pre-rust-python-legacy
-python3.12 -m pip install "mcp==1.30.0"
+cargo run --release --example check_no_legacy   # nothing starts the old Python program
 cargo build --release
-cargo run --release --example parity -- target/release/coordinationhub --python python3.12
-cargo run --release --example bench -- target/release/coordinationhub --python python3.12
+cargo run --release --example bench -- target/release/coordinationhub   # meaningful on CI's Linux runner
 ```
 
-On Windows the binary is `target/release/coordinationhub.exe`; pass that path. CI (`.github/workflows/ci.yml`) runs the tests on Linux, macOS and Windows (x64 and arm64), clippy on all three systems, the two checks, the parity harness, and a job that the 0.8.0 tree still installs and passes its own tests; `.github/workflows/benchmark-gate.yml` runs `bench`. `RELEASING.md` covers releases.
+On Windows the binary is `target/release/coordinationhub.exe`; pass that path. CI (`.github/workflows/ci.yml`) runs the tests on Linux, macOS and Windows (x64 and arm64), clippy on all three systems, and the three checks; `.github/workflows/benchmark-gate.yml` runs `bench` on Linux. `RELEASING.md` covers releases.
 
 ## Module map
 
@@ -42,7 +40,7 @@ On Windows the binary is `target/release/coordinationhub.exe`; pass that path. C
 - `src/lib.rs`: the module list and `VERSION` (from `Cargo.toml`).
 - `src/cli.rs`: command dispatch (`serve-mcp`, `serve`, `serve-sse`, `init`, `doctor`, `hook`, and one command per tool). Flags follow the command, as in 0.8.0.
 - `src/argparse.rs`: a port of the CPython 3.12 argparse paths the 0.8.0 parser uses: prefixes, short clusters, `choices`, int and float errors, help wrapped to `COLUMNS`.
-- `src/cli_catalog.rs`: the 0.8.0 parser's commands, flags and help, introspected from it. Regenerate rather than hand-edit; the hand-written rows (`-V/--version`, `assign-task --force`, the `NO_EFFECT` help of `--replica` and `--force-refresh`, the 1.4.0 lock lists and `--best-effort`) are marked.
+- `src/cli_catalog.rs`: the command line's commands, flags and help, first generated from the 0.8.0 parser. Edit a row only for a deliberate command-line change, with its goldens; the rows added by hand since 1.1.0 (`-V/--version`, `assign-task --force`, the `NO_EFFECT` help of `--replica` and `--force-refresh`, the 1.4.0 lock lists and `--best-effort`) are marked.
 - `src/cli_cmds.rs`: command-line arguments to tool arguments. `src/cli_text.rs`: the readable output, matching 0.8.0's printers.
 - `src/engine.rs`: `Engine::open` finds the project root and store and loads the coordination spec; `Engine::call` (MCP, with schema checks) and `call_cli` dispatch each tool, plus the additive `who`.
 - `src/validate.rs`: argument checks against `assets/tools.json`, with 0.8.0's error text.
@@ -62,7 +60,7 @@ On Windows the binary is `target/release/coordinationhub.exe`; pass that path. C
 - `src/act_board.rs`: tasks, messages, work intents, dependencies, the coordinator lease, spawns, broadcasts, handoffs.
 - `src/act_view.rs`: status, the coordination spec and graph, project scan, agent trees, assessment, `who` claims, dashboard rows.
 - `assets/tools.json`: the 55 tool schemas and descriptions plus `tools_version`. `assets/dashboard.html`: the self-contained dashboard page. `assets/monitor_skill.md`: the skill `init --monitor-skill` installs.
-- `examples/parity.rs` and `examples/bench.rs`: compare and time this binary against 0.8.0. `examples/check_zero_deps.rs` and `examples/check_no_todos.rs`: the CI checks. `examples/gen_docs.rs`, `examples/propose_stale_phrases.rs`, `examples/update_dispatch_floor.rs` and `examples/pyport/`: ports of 0.8.0's documentation tools; they read a Python tree (pass `--root`), not this one.
+- `examples/bench.rs`: the speed gate; it times this binary over MCP stdio against `examples/bench_baseline.txt`. `examples/check_zero_deps.rs`, `examples/check_no_todos.rs` and `examples/check_no_legacy.rs`: the CI checks.
 - `tests/`: integration tests that drive the library or the built binary; `tests/common/` holds the shared helpers and `tests/common/dashboard_harness.js` (runs the dashboard script under `node` when one is installed). `tests/doc_paths.rs` fails when this file names a path that is not in the tree.
 
 ## How state is stored

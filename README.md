@@ -2,7 +2,7 @@
 
 A shared board for coding agents working on the same project. It records who is working, who holds which file, which tasks are open, claimed, done or handed off, and lets agents message and wait on each other. Agents use it through MCP (stdio) or the command line; a small HTTP server shows a live dashboard.
 
-It is one Rust binary built from the standard library only: no crates, nothing to install at run time. It replaces the Python 0.8.0 program (kept at the tag `pre-rust-python-legacy`) with the same tools, commands and replies; `MIGRATION.md` lists the deliberate differences. Version 1.1.0 makes task claims safe under concurrency, adds explicit handoff tools and sends compact replies; 1.2.0 keeps locks alive while their holder heartbeats, reports lapsed locks, and stops long waits from holding up other calls; 1.3.0 reads requests as strict JSON, recovers from an unfinished journal write, drops old events and compacts the journal, and hardens the HTTP server and its token; 1.4.0 shows which agents have gone quiet, counts every call that names an agent as its heartbeat, adds `hand_back` so an agent's final report survives a restart, and adds `coordinationhub ready` (see the changelog). `coordinationhub --version` prints the installed version.
+It is one Rust binary built from the standard library only: no crates, nothing to install at run time. It replaced the Python 0.8.0 program in 1.0.0 with the same tools, commands and replies; `MIGRATION.md` is the guide for users coming from it. The older Python releases on PyPI are frozen, unsupported and not part of this repository. Version 1.1.0 makes task claims safe under concurrency, adds explicit handoff tools and sends compact replies; 1.2.0 keeps locks alive while their holder heartbeats, reports lapsed locks, and stops long waits from holding up other calls; 1.3.0 reads requests as strict JSON, recovers from an unfinished journal write, drops old events and compacts the journal, and hardens the HTTP server and its token; 1.4.0 shows which agents have gone quiet, counts every call that names an agent as its heartbeat, adds `hand_back` so an agent's final report survives a restart, and adds `coordinationhub ready` (see the changelog). `coordinationhub --version` prints the installed version.
 
 ## Install
 
@@ -101,15 +101,15 @@ It works alongside [Relatum](https://github.com/IronAdamant/Relatum) (handoff do
 
 ## Performance
 
-Measured on 5 November 2026 on a Windows 11 desktop: unmodified Python 0.8.0 (CPython 3.12.10, `mcp` 1.30.0) and the Rust release binary, both over MCP stdio, median of 3 runs, in seconds. Another build was running at the time, so the absolute numbers are noisy. CI's `benchmark-gate` reruns these rows on Linux and fails if Rust is slower on any of them. `BENCHMARKS.md` has the details and the longer review workload.
+1.4.0 on GitHub's `ubuntu-latest` runner, over MCP stdio, median of 3 runs, in seconds. These are the figures in `examples/bench_baseline.txt`: CI's `benchmark-gate` reruns the rows on every pull request and fails when one takes longer than three times its figure plus 0.02 s. `BENCHMARKS.md` has the details and the earlier measurements.
 
-| Operation | Python seconds | Rust seconds |
-| --- | ---: | ---: |
-| startup and status | 1.7481 | 0.0102 |
-| status x450 after 450 agents | 1.0599 | 0.2301 |
-| register x100 | 2.2121 | 0.0945 |
-| lock x100 | 1.8191 | 0.1246 |
-| get_agent_tree x20 after 100 agents | 3.2875 | 0.2107 |
+| Operation | Seconds |
+| --- | ---: |
+| startup and status | 0.0017 |
+| status x450 after 450 agents | 0.0140 |
+| register x200 | 0.0539 |
+| lock x200 | 0.0319 |
+| get_agent_tree x20 after 200 agents | 0.0700 |
 
 ## When the hub applies
 
@@ -196,12 +196,14 @@ When a second agent joins, add the groups back (`coordinationhub: tools locks, t
 ```bash
 cargo test --release
 cargo clippy --all-targets -- -D warnings
-git fetch origin tag pre-rust-python-legacy && python -m pip install "mcp==1.30.0"
-cargo run --release --example parity -- target/release/coordinationhub --python python3.12
-cargo run --release --example bench -- target/release/coordinationhub --python python3.12
+cargo run --release --example check_zero_deps
+cargo run --release --example check_no_todos
+cargo run --release --example check_no_legacy
+cargo build --release
+cargo run --release --example bench -- target/release/coordinationhub
 ```
 
-On Windows the binary path is `target/release/coordinationhub.exe`. `AGENTS.md` is the guide for working on this repository, `PARITY.md` explains the comparison with 0.8.0, `MIGRATION.md` lists the differences, `BENCHMARKS.md` has the timings, `RELEASING.md` the release steps, and `CHANGELOG.md` the releases.
+On Windows the binary path is `target/release/coordinationhub.exe`; `bench` compares with figures from CI's Linux runner, so its verdict means something only there. `AGENTS.md` is the guide for working on this repository, `MIGRATION.md` lists the differences, `BENCHMARKS.md` has the timings, `RELEASING.md` the release steps, and `CHANGELOG.md` the releases.
 
 ## Environment
 
