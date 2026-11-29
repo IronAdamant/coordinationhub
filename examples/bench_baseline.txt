@@ -1,0 +1,11 @@
+# Speed gate baseline for `cargo run --release --example bench`.
+# CoordinationHub 1.4.0 on GitHub's ubuntu-latest runner (Benchmark gate run
+# 46201405854, 28 November 2026): seconds, median of 3 runs, 200 loops.
+# A row fails when it takes longer than 3 x this figure + 0.02 s.
+# Replace these lines only with figures CI printed; never write them by hand.
+loops 200
+startup_and_status 0.0017
+status_450 0.0140
+register_x200 0.0539
+lock_x200 0.0319
+tree_x20_after_200 0.0700

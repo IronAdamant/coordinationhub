@@ -4,7 +4,6 @@
 use crate::engine::Engine;
 use crate::groups::{EnvSwitches, Surface};
 use crate::json::{self, Value};
-use crate::validate;
 use crate::waits::Waits;
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -619,12 +618,4 @@ pub fn schemas_for_http(engine: &Engine) -> Value {
         ("tools", json::arr(tools)),
         ("tools_version", json::s(&engine.schema.tools_version)),
     ])
-}
-
-pub fn legacy_tool_names() -> Vec<String> {
-    validate::load_schema()
-        .tools
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect()
 }
