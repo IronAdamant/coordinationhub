@@ -1,6 +1,6 @@
 # CoordinationHub
 
-Updated 2026-11-15 for 1.3.0. This file lists the Rust tree. `AGENTS.md` describes each module and the store; the Python 0.8.0 tree is kept at the tag `pre-rust-python-legacy`.
+Updated 2026-11-29 for 1.4.1. This file lists the tree. `AGENTS.md` describes each module and the store. The Python 0.8.0 program that 1.0.0 replaced is not part of this repository.
 
 ## Purpose
 
@@ -33,18 +33,14 @@ Live coordination for coding agents: identity, file locks, tasks, messages, hand
 | `src/act_board.rs` | Tasks, messages, leases, spawns, handoffs |
 | `src/act_view.rs` | Status, graph, scan, tree, assessment, `who` |
 | `src/util.rs` | Clock, paths, limits, file lock |
-| `assets/tools.json` | The 53 tool schemas (the 54th tool, `who`, is added by the engine) |
+| `assets/tools.json` | The 55 tool schemas (the 56th tool, `who`, is added by the engine) |
 | `assets/dashboard.html` | Dashboard page |
 | `assets/monitor_skill.md` | The skill `init --monitor-skill` installs |
-| `examples/parity.rs` | Python 0.8.0 versus Rust compare |
-| `examples/bench.rs` | Timings and the speed gate |
-| `examples/check_zero_deps.rs`, `examples/check_no_todos.rs` | CI checks |
-| `examples/gen_docs.rs`, `examples/propose_stale_phrases.rs`, `examples/update_dispatch_floor.rs` | Ports of the 0.8.0 doc tools (they read a Python tree passed with `--root`) |
-| `examples/pyport/` | CPython behaviour those ports need: text I/O, a tokenizer, json, argparse |
-| `tests/` | Integration tests; `tests/surface.rs` calls every tool, `tests/argparse_goldens.rs` checks command lines against captured 0.8.0 output, `tests/multi_agent.rs` runs three sessions on one hub |
+| `examples/bench.rs`, `examples/bench_baseline.txt` | The speed gate and the figures it holds each row to |
+| `examples/check_zero_deps.rs`, `examples/check_no_todos.rs`, `examples/check_no_legacy.rs` | CI checks |
+| `tests/` | Integration tests; `tests/surface.rs` calls every tool, `tests/argparse_goldens.rs` checks command lines against recorded goldens, `tests/multi_agent.rs` runs three sessions on one hub |
 | `scripts/release.sh` | Release check; prints the tag command |
 | `scripts/install-hooks.sh`, `scripts/hooks/pre-commit` | Optional local pre-commit checks |
-| `PARITY.md` | Checklist |
 | `MIGRATION.md` | What changed on purpose |
 | `BENCHMARKS.md` | Measured numbers |
 | `RELEASING.md` | How a release is made |
@@ -52,8 +48,8 @@ Live coordination for coding agents: identity, file locks, tasks, messages, hand
 
 ## Counts
 
-The live MCP tool list has 54 tools: the 53 schemas in `assets/tools.json` plus `who`. `GROUPS` in `src/groups.rs` puts each of the 54 in one of seven groups, and `tests/tool_groups.rs` checks that every listed tool is in exactly one group and that the list has 54.
+The live MCP tool list has 56 tools: the 55 schemas in `assets/tools.json` plus `who`. `GROUPS` in `src/groups.rs` puts each of the 56 in one of seven groups, and `tests/tool_groups.rs` checks that every listed tool is in exactly one group and that the list has 56.
 
 ## Removed in the Rust tree
 
-The Python package, its pytest tree, pyproject.toml and the files generated from them (the per-module wiki, library.md, the file-health reports, the journal notes) are only at the tag `pre-rust-python-legacy`.
+The Python package, its test tree, pyproject.toml and the files generated from them (the per-module wiki, library.md, the file-health reports, the journal notes) were removed in 1.0.0; 1.4.1 removed the parity harness and the ports of the Python documentation scripts that read them.

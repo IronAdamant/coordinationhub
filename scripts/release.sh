@@ -12,9 +12,9 @@
 #      Cargo.lock, assets/tools.json (tools_version), the fallback in
 #      src/validate.rs, and a "## [X.Y.Z]" heading in CHANGELOG.md.
 #   4. Unless --skip-checks: cargo test, clippy with -D warnings,
-#      check_zero_deps and check_no_todos pass.
-# parity and bench need Python 0.8.0 and run in CI (parity harness,
-# benchmark-gate); the merged pull request must be green there.
+#      check_zero_deps, check_no_todos and check_no_legacy pass.
+# bench is held to figures from CI's Linux runner and runs there
+# (benchmark-gate); the merged pull request must be green there.
 #
 # Pushing the tag runs .github/workflows/release.yml, which refuses a tag
 # that differs from Cargo.toml, builds five binaries, writes SHA256SUMS and
@@ -74,7 +74,7 @@ if [ -n "$bad" ]; then
 fi
 echo "OK: Cargo.toml, Cargo.lock, assets/tools.json, src/validate.rs and CHANGELOG.md say $V"
 
-# 4. The checks CI runs that need no Python.
+# 4. The checks CI runs on every system.
 if [ "$SKIP_CHECKS" = true ]; then
   echo "SKIPPED: tests and checks (--skip-checks)"
 else
@@ -82,7 +82,8 @@ else
   cargo clippy --locked --all-targets -- -D warnings
   cargo run --quiet --locked --release --example check_zero_deps
   cargo run --quiet --locked --release --example check_no_todos
-  echo "OK: tests, clippy, check_zero_deps and check_no_todos pass"
+  cargo run --quiet --locked --release --example check_no_legacy
+  echo "OK: tests, clippy, check_zero_deps, check_no_todos and check_no_legacy pass"
 fi
 
 echo

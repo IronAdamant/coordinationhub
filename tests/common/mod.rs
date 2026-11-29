@@ -218,8 +218,9 @@ pub fn tool_text(result: &Value) -> (String, bool) {
 }
 
 /// Help text with the descriptions of `--replica` and `--force-refresh`
-/// left out. 0.8.0 described a SQLite replica; since 1.3.0 both say they
-/// have no effect (MIGRATION.md). Everything else must still match.
+/// left out. The recorded goldens describe a SQLite replica; since 1.3.0
+/// both say they have no effect (MIGRATION.md). Everything else must still
+/// match.
 pub fn without_no_effect_help(text: &str) -> String {
     let mut out = String::new();
     let mut skipping = false;

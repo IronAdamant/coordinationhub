@@ -1,6 +1,8 @@
-//! Argparse parity: exact stdout, stderr and exit code captured from
-//! unmodified coordinationhub 0.8.0 on Python 3.12 (COLUMNS unset unless
-//! named, stdout not a terminal). Each case runs in a fresh store after
+//! The command line's exact stdout, stderr and exit code, recorded once from
+//! the 0.8.0 parser on Python 3.12 (COLUMNS unset unless named, stdout not a
+//! terminal). These are the answers this tool has always given: a golden
+//! changes only with a deliberate behaviour change that CHANGELOG.md and
+//! MIGRATION.md describe, never to make a failure pass. Each case runs in a fresh store after
 //! `register viola` and `register lute --parent-id viola`. The 1.1.0
 //! additions (`-V/--version`, `assign-task --force`) were captured from the
 //! same parser with them declared by argparse's own `version` and
@@ -731,7 +733,7 @@ options:
         args: r#"--version"#,
         columns: None,
         rc: 0,
-        stdout: r#"coordinationhub 1.4.0
+        stdout: r#"coordinationhub 1.4.1
 "#,
         stderr: r#""#,
     },
@@ -739,7 +741,7 @@ options:
         args: r#"-V"#,
         columns: None,
         rc: 0,
-        stdout: r#"coordinationhub 1.4.0
+        stdout: r#"coordinationhub 1.4.1
 "#,
         stderr: r#""#,
     },
@@ -747,7 +749,7 @@ options:
         args: r#"--vers"#,
         columns: None,
         rc: 0,
-        stdout: r#"coordinationhub 1.4.0
+        stdout: r#"coordinationhub 1.4.1
 "#,
         stderr: r#""#,
     },
@@ -755,7 +757,7 @@ options:
         args: r#"-V status"#,
         columns: None,
         rc: 0,
-        stdout: r#"coordinationhub 1.4.0
+        stdout: r#"coordinationhub 1.4.1
 "#,
         stderr: r#""#,
     },
@@ -812,7 +814,7 @@ coordinationhub assign-task: error: the following arguments are required: assign
 ];
 
 #[test]
-fn argparse_errors_and_help_match_python_0_8_0() {
+fn argparse_errors_and_help_match_the_recorded_goldens() {
     let mut failures = Vec::new();
     for case in CASES {
         let hub = common::Hub::new("argparse");
@@ -820,8 +822,8 @@ fn argparse_errors_and_help_match_python_0_8_0() {
         hub.run(&["register", "lute", "--parent-id", "viola"]);
         let args = common::split(case.args);
         let out = hub.run_bare(&args, case.columns);
-        // The goldens keep 0.8.0's text; only the help of the two no-op
-        // flags differs, and it must say so.
+        // The goldens keep the recorded text; only the help of the two
+        // no-op flags differs from it, and it must say so.
         let stdout = common::without_no_effect_help(&out.stdout);
         let want = common::without_no_effect_help(case.stdout);
         if want != case.stdout && !out.stdout.contains("No effect since") {

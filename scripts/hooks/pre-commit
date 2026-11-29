@@ -1,8 +1,9 @@
 #!/bin/sh
 # Quick checks before each local commit; scripts/install-hooks.sh installs
 # this file as .git/hooks/pre-commit. CI runs these and the rest (tests on
-# six platforms, clippy, the parity harness and the benchmark gate).
+# six platforms, clippy and the benchmark gate).
 set -e
 cargo run --quiet --locked --release --example check_zero_deps
 cargo run --quiet --locked --release --example check_no_todos
+cargo run --quiet --locked --release --example check_no_legacy
 cargo test --quiet --locked --release --test doc_paths

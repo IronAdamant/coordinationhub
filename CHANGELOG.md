@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-11-29
+
+The old Python program is gone from this repository. The binary behaves exactly as 1.4.0; only its version number changed.
+
+### Removed
+
+- Everything that fetched, installed, ran or compared against the Python 0.8.0 program: the CI jobs "parity harness" and "python-legacy still runs", the Python steps of `benchmark-gate`, `examples/parity.rs` and `PARITY.md`, and the ports of the 0.8.0 documentation scripts (`examples/gen_docs.rs`, `examples/propose_stale_phrases.rs`, `examples/update_dispatch_floor.rs`, `examples/pyport/`), which read only the Python tree. No document points at its tag any more. The Python releases on PyPI are frozen and unsupported.
+- `mcp::legacy_tool_names`, a public library function nothing called since 1.0.0.
+
+### What still guards behaviour and speed
+
+- Behaviour: the 31 recorded command-line goldens in `tests/argparse_goldens.rs` (the answers the command line has always given) and the rest of `cargo test`, on six platforms. What is lost is the live reply-by-reply comparison of every MCP tool and CLI command with 0.8.0; the tests named in `MIGRATION.md` still cover each deliberate difference.
+- Speed: `benchmark-gate` now starts only this binary and fails a row that takes longer than three times 1.4.0's figure plus 0.02 s (`examples/bench_baseline.txt`, recorded by CI on `ubuntu-latest`). It no longer checks "faster than Python".
+- New: `check_no_legacy` (in CI on every system, and `tests/no_legacy.rs`) fails when a workflow, test, example or script fetches, installs or starts the old program, or a guide names its tag.
+
 ## [1.4.0] - 2026-11-29
 
 From a field report: with a git worktree per agent the locks never mattered, yet two agents sat stuck for eight hours unseen and a session restart lost four final reports. Tests are in `tests/round6.rs`.

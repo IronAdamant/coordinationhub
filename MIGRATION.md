@@ -1,6 +1,6 @@
 # Migration from Python 0.8.0
 
-The tag `pre-rust-python-legacy` (formerly the `python-legacy` branch) is the Python 0.8.0 tree, unchanged (it is byte-identical to the PyPI 0.8.0 package). This branch is the Rust program. It keeps every 0.8.0 tool, CLI command, flag and reply shape. Where 0.8.0 crashed, hid an error, or printed the wrong thing, the Rust program gives the working result instead; each of those is listed below. `cargo run --release --example parity` compares the two and fails on any difference not listed here.
+For users of the Python 0.8.0 program on PyPI. CoordinationHub is now one Rust binary; the Python releases are frozen, unsupported and not part of this repository. The binary keeps every 0.8.0 tool, CLI command, flag and reply shape. Where 0.8.0 crashed, hid an error, or printed the wrong thing, the binary gives the working result instead; each of those is listed below.
 
 ## Install
 
@@ -52,7 +52,7 @@ The store is `coordination.jsonl` plus `coordination.lock`, in the directory whe
 
 ### Changed in 1.1.0 for agents
 
-Each item was found in a multi-agent run (a planner and two workers on one store) and has a test in `tests/agent_improvements.rs`; the parity harness checks the 0.8.0 side of each.
+Each item was found in a multi-agent run (a planner and two workers on one store) and has a test in `tests/agent_improvements.rs`.
 
 - **`assign_task` refuses a task another agent holds.** 0.8.0 overwrote the assignee (last write wins), so two agents claiming the same task both believed they had it. The check and the write now happen in one step under the store lock. A refused reply is `{"assigned": false, "reason": "already_assigned", "task_id", "assigned_agent_id": <holder>, "status", "error"}`, and `error` says who holds the task and what to do next (another task via `get_available_tasks` with `unassigned_only`, ask the holder, or `force`). Assigning to the current assignee still succeeds. The new `force` argument (CLI `assign-task --force`) reassigns on purpose. The CLI prints `Assignment refused: ...` and exits 4 (0.8.0 printed `Task assigned` and exited 0), and for a task that does not exist prints `Task not found: <id>` and exits 3 (0.8.0 printed `Task assigned`).
 - **Explicit handoff tools.** `acknowledge_handoff` (`handoff_id`, `agent_id`), `complete_handoff` and `cancel_handoff` (`handoff_id`) do what `wait_for_handoff` modes `ack`, `complete` and `cancel` do, with the same replies; a refused one also carries an `error` sentence (for example `handoff 1 is pending: 0 of 2 recipients have acknowledged; each recipient calls acknowledge_handoff before complete_handoff`). 0.8.0 had only the modes, so an agent could call `wait_for_handoff` expecting to complete a handoff and just wait. The modes still work unchanged; the `wait_for_handoff` description now points to the new tools. They are in the `messages` group, and `status.tools` is 54.
@@ -71,7 +71,7 @@ Each item was found in a multi-agent run (a planner and two workers on one store
 
 ### Changed in 1.2.0 for agents
 
-Each item was found on a large Rust workspace and has a test in `tests/m5_fixes.rs`; the parity harness checks the 0.8.0 side of each.
+Each item was found on a large Rust workspace and has a test in `tests/m5_fixes.rs`.
 
 - **Heartbeats renew locks.** `heartbeat` gives every live lock of the caller with less than half its TTL left a fresh TTL (`locked_at` becomes now). 0.8.0 left locks to run out during long builds whatever the agent did. The reply adds, only when non-empty: `locks_renewed` (count), `locks_expiring` (`document_path`, `expires_in_s`: locks whose TTL is shorter than `next_heartbeat_in`), `locks_expired` (`document_path`, `expired_at`) and a `hint`. With nothing to report the reply is 0.8.0's.
 - **Lapsed locks are reported.** When a lock's TTL runs out, the hub records a `lock.expired` event as it drops the row (on reap, release, refresh, heartbeat or deregistration). The holder's `release_lock` and `refresh_lock` then answer `{"released"|"refreshed": false, "reason": "expired", "expired_at", "locked_by"?, "error"}` once, where 0.8.0 answered `not_locked` or `not_owner`, or released the expired row as if it were held. A second call gets 0.8.0's `not_locked`. Taking the lock again, releasing it, `release_by_agent` or deregistration clears the report.
@@ -98,7 +98,7 @@ Each item has a test in `tests/round6.rs`.
 
 ### Changed in 1.3.0 for agents
 
-Locks, hooks and CLI output. Each item below has a test in `tests/locks_hooks_cli.rs`; the parity harness checks the 0.8.0 side of the region rules.
+Locks, hooks and CLI output. Each item below has a test in `tests/locks_hooks_cli.rs`.
 
 - **Region locks are inclusive and 1-based.** `region_start` and `region_end` are editor line numbers, both included, so 10-20 and 20-30 overlap on line 20 and conflict. 0.8.0 compared them as half-open ranges and let both agents hold line 20.
 - **A region needs both ends, each 1 or more, start not after end.** `acquire_lock`, `release_lock` and `refresh_lock` (MCP and CLI, also with `retry`) refuse anything else with `Input validation error: <tool>: <field> ...`, naming the field and the rule. 0.8.0 took a start without an end as a region ending at line 0 (so it overlapped nothing), and an inverted range blocked nothing. Lock rows already in a journal with such regions are read so they block more, never less: a start without an end runs to the end of the file, an inverted pair is read low to high.
