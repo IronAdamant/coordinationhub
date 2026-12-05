@@ -106,6 +106,11 @@ Each item has a test in `tests/seals.rs`.
 - **`coordinationhub gate PATH --agent-id AGENT [--json]`** (exit 0 allow, 1 deny, 2 bad arguments or an unreadable store) and **`coordinationhub plan [--json]`** (the plan, exit 0) are new and change nothing. Like `hook` and `ready` they are read before the 0.8.0 parser, so the top-level help and the command lists do not name them and the recorded goldens are unchanged.
 - **`readOnlyHint`** is on 18 tools (adds `seal_check`, `seal_ls`, `plan_get`).
 
+### Changed in 1.6.0 for agents: `seals`
+
+- **`coordinationhub seals [--json] [--owner A] [--state open|done|superseded] [--prefix P] [--limit N]`** is new: the `seal_ls` reply (`--json`) or one line per seal, exit 0 (`{"seals":[]}` with no store), 2 on bad arguments. It changes nothing and, like `gate` and `plan`, is not in the top-level help or the goldens.
+- **Seal items tolerate unknown keys** (ignored, never stored, granting nothing); pinned by a test in `tests/seals.rs`.
+
 ### Changed in 1.3.0 for agents
 
 Locks, hooks and CLI output. Each item below has a test in `tests/locks_hooks_cli.rs`.

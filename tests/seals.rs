@@ -627,8 +627,9 @@ fn gate_and_plan_stay_out_of_the_recorded_command_line() {
     let out = hub.run_bare(&["--help"], None);
     assert_eq!(out.code, 0);
     assert!(!out.stdout.contains("gate") && !out.stdout.contains(",plan"), "{}", out.stdout);
+    assert!(!out.stdout.contains("seals"), "{}", out.stdout);
     let out = hub.run_bare(&["bogus-command"], None);
-    assert!(!out.stderr.contains("gate"), "{}", out.stderr);
+    assert!(!out.stderr.contains("gate") && !out.stderr.contains("seals"), "{}", out.stderr);
 }
 
 #[test]
@@ -690,4 +691,200 @@ fn plan_command_prints_the_plan_and_changes_nothing() {
     let out = hub.run(&["plan", "--wobble"]);
     assert_eq!(out.code, 2);
     assert!(out.stderr.contains("unexpected argument"), "{}", out.stderr);
+}
+
+// ------------------------------------------------------------------
+// coordinationhub seals (1.6.0)
+// ------------------------------------------------------------------
+
+fn mcp_text(reply: &Value) -> String {
+    reply
+        .get("content")
+        .and_then(Value::as_array)
+        .and_then(|items| items[0].get("text"))
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_string()
+}
+
+fn dir_listing(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .map(|entries| entries.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[test]
+fn seals_command_lists_what_seal_ls_lists_and_changes_nothing() {
+    let hub = Hub::new("sealscmd");
+    // No store: an empty list, exit 0, nothing created.
+    let before_dir = dir_listing(&hub.store);
+    let out = hub.run(&["seals", "--json"]);
+    assert_eq!((out.code, out.stdout.as_str()), (0, "{\"seals\":[]}\n"), "{}", out.stderr);
+    let out = hub.run(&["seals"]);
+    assert_eq!((out.code, out.stdout.as_str()), (0, "No seals\n"));
+    let out = hub.run(&["seals", "--json", "--owner", "w1", "--state", "done"]);
+    assert_eq!((out.code, out.stdout.as_str()), (0, "{\"seals\":[]}\n"));
+    assert_eq!(dir_listing(&hub.store), before_dir);
+    let missing = hub.store.join("not-made");
+    let out = hub.run_bare(&["seals", "--json", "--storage-dir", missing.to_str().unwrap()], None);
+    assert_eq!((out.code, out.stdout.as_str()), (0, "{\"seals\":[]}\n"), "{}", out.stderr);
+    assert!(!missing.exists());
+
+    hub.run(&["register", "lead"]);
+    hub.run(&["register", "w1", "--parent-id", "lead"]);
+    std::fs::write(hub.project.join("a.rs"), "fn a() {}\n").unwrap();
+    let a = format!("file:a.rs@{}", c1("fn a() {}\n"));
+    let s1 = c1("one");
+    let s2 = c1("two");
+    let s3 = c1("three");
+    let calls = [
+        ("seal_put", put("w1", vec![item(vec![("ref", "libellus:main/q1"), ("stamp", &s1)])])),
+        (
+            "seal_put",
+            put(
+                "w1",
+                vec![Value::Object(vec![
+                    ("ref".to_string(), json::s("file:a.rs")),
+                    ("stamp".to_string(), json::s(&s2)),
+                    ("state".to_string(), json::s("done")),
+                    ("delivers".to_string(), json::arr(vec![json::s(&a)])),
+                ])],
+            ),
+        ),
+        (
+            "seal_put",
+            put(
+                "lead",
+                vec![item(vec![
+                    ("ref", "relatum:net/old"),
+                    ("stamp", &s3),
+                    ("state", "superseded"),
+                    ("replaced_by", "relatum:net/new"),
+                ])],
+            ),
+        ),
+        ("seal_ls", obj(vec![])),
+        ("seal_ls", obj(vec![("owner", json::s("w1")), ("state", json::s("done"))])),
+        ("seal_ls", obj(vec![("state", json::s("open")), ("limit", json::i(6))])),
+        ("seal_ls", obj(vec![("prefix", json::s("relatum:")), ("limit", json::i(1))])),
+        ("seal_ls", obj(vec![("limit", json::i(1))])),
+    ];
+    let replies = hub.mcp(&calls);
+    for reply in &replies[..3] {
+        assert!(!mcp_text(reply).contains("Error"), "{}", mcp_text(reply));
+    }
+    let journal = hub.store.join("coordination.jsonl");
+    let before = std::fs::read(&journal).unwrap();
+    // --json is exactly the seal_ls reply for the same filters.
+    for (args, reply) in [
+        (vec!["seals", "--json"], &replies[3]),
+        (vec!["seals", "--json", "--owner", "w1", "--state", "done"], &replies[4]),
+        (vec!["seals", "--json", "--state", "open", "--limit", "6"], &replies[5]),
+        (vec!["seals", "-j", "--prefix=relatum:", "--limit=1"], &replies[6]),
+        (vec!["seals", "--json", "--limit", "1"], &replies[7]),
+    ] {
+        let out = hub.run(&args);
+        assert_eq!((out.code, out.stdout.trim()), (0, mcp_text(reply).as_str()), "{args:?}: {}", out.stderr);
+    }
+    assert!(mcp_text(&replies[7]).contains("\"more\":true"));
+    // The readable list: newest first, then the count.
+    let out = hub.run(&["seals"]);
+    assert_eq!(out.code, 0);
+    assert_eq!(
+        out.stdout,
+        format!(
+            "relatum:net/old  superseded  lead  {s3}  -> relatum:net/new\nfile:a.rs  done  w1  {s2}\nlibellus:main/q1  open  w1  {s1}\n3 seals\n"
+        )
+    );
+    let out = hub.run(&["seals", "--state", "open"]);
+    assert_eq!(out.stdout, format!("libellus:main/q1  open  w1  {s1}\n1 seal\n"));
+    let out = hub.run(&["seals", "--limit", "1"]);
+    assert_eq!(out.stdout, format!("relatum:net/old  superseded  lead  {s3}  -> relatum:net/new\n1 seals (more match; raise --limit)\n"));
+    let out = hub.run(&["seals", "--owner", "ghost", "--namespace", "x"]);
+    assert_eq!((out.code, out.stdout.as_str()), (0, "No seals\n"));
+    // Nothing was written and no one registered.
+    assert_eq!(std::fs::read(&journal).unwrap(), before);
+    assert!(!json::dumps(&hub.json(&["list-agents"])).contains("ghost"));
+    // Bad arguments exit 2 with the usage and what is wrong.
+    for (args, want) in [
+        (vec!["seals", "--state", "closed"], "--state must be one of open, done, superseded"),
+        (vec!["seals", "--limit", "0"], "--limit must be a whole number, 1 or more"),
+        (vec!["seals", "--limit", "x"], "--limit must be a whole number"),
+        (vec!["seals", "--owner"], "--owner needs a value"),
+        (vec!["seals", "--wobble"], "unexpected argument \"--wobble\""),
+        (vec!["seals", "extra"], "unexpected argument \"extra\""),
+    ] {
+        let out = hub.run_bare(&args, None);
+        assert_eq!(out.code, 2, "{args:?}");
+        assert!(out.stderr.starts_with("usage: coordinationhub seals [--json]"), "{}", out.stderr);
+        assert!(out.stderr.contains(want), "{args:?}: {}", out.stderr);
+        assert!(out.stdout.is_empty());
+    }
+    let out = hub.run_bare(&["seals", "-h"], None);
+    assert_eq!(out.code, 0);
+    assert!(out.stdout.contains("as seal_ls does. Changes nothing."), "{}", out.stdout);
+}
+
+/// Compatibility (1.6.0): an item key this version does not know, as a
+/// newer Mem-Harness feed may send, is ignored, never an error. It gives no
+/// authority: owner stays the caller, `force` overrides nothing, and the
+/// key is not stored. The checks on the known keys stay strict.
+#[test]
+fn seal_items_tolerate_unknown_keys_without_granting_anything() {
+    let hub = Hub::new("sealcompat");
+    hub.run(&["register", "lead"]);
+    hub.run(&["register", "w1", "--parent-id", "lead"]);
+    hub.run(&["register", "w2", "--parent-id", "lead"]);
+    let s1 = c1("one");
+    let s2 = c1("two");
+    let extra = |pairs: Vec<(&str, Value)>| Value::Object(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+    let calls = [
+        (
+            "seal_put",
+            put(
+                "w1",
+                vec![extra(vec![
+                    ("ref", json::s("libellus:main/q1")),
+                    ("stamp", json::s(&s1)),
+                    ("owner", json::s("lead")),
+                    ("feed", json::obj(vec![("source", json::s("mem-harness")), ("seq", json::i(7))])),
+                    ("note", json::s("from a newer feed")),
+                ])],
+            ),
+        ),
+        (
+            "seal_put",
+            put(
+                "w2",
+                vec![extra(vec![
+                    ("ref", json::s("libellus:main/q1")),
+                    ("stamp", json::s(&s2)),
+                    ("force", json::b(true)),
+                ])],
+            ),
+        ),
+        (
+            "seal_put",
+            put("w1", vec![extra(vec![("ref", json::s("libellus:main/q2")), ("stamp", json::s("nope")), ("later", json::b(true))])]),
+        ),
+        (
+            "seal_check",
+            obj(vec![("items", json::arr(vec![extra(vec![("ref", json::s("libellus:main/q1")), ("stamp", json::s(&s1)), ("why", json::s("x"))])]))]),
+        ),
+        ("seal_ls", obj(vec![])),
+    ];
+    let replies = hub.mcp(&calls);
+    let first = mcp_text(&replies[0]);
+    assert!(first.contains("\"owner\":\"w1\""), "{first}");
+    let (second, is_error) = common::tool_text(&replies[1]);
+    assert!(is_error && second.contains("is owned by w1"), "{second}");
+    let (third, is_error) = common::tool_text(&replies[2]);
+    assert!(is_error && third.contains("is not a Sigillum stamp"), "{third}");
+    assert!(mcp_text(&replies[3]).contains("\"current\""), "{}", mcp_text(&replies[3]));
+    let listed = mcp_text(&replies[4]);
+    assert!(listed.contains(&s1) && !listed.contains("feed") && !listed.contains("newer"), "{listed}");
+    let journal = std::fs::read_to_string(hub.store.join("coordination.jsonl")).unwrap();
+    assert!(!journal.contains("mem-harness") && !journal.contains("from a newer feed"), "{journal}");
 }

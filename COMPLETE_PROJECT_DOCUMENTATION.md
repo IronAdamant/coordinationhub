@@ -1,6 +1,6 @@
 # CoordinationHub
 
-Updated 2026-12-06 for 1.5.0. This file lists the tree. `AGENTS.md` describes each module and the store. The Python 0.8.0 program that 1.0.0 replaced is not part of this repository.
+Updated 2026-12-06 for 1.6.0. This file lists the tree. `AGENTS.md` describes each module and the store. The Python 0.8.0 program that 1.0.0 replaced is not part of this repository.
 
 ## Purpose
 
@@ -33,7 +33,7 @@ Live coordination for coding agents: identity, file locks, tasks, messages, hand
 | `src/act_board.rs` | Tasks, messages, leases, spawns, handoffs |
 | `src/act_view.rs` | Status, graph, scan, tree, assessment, `who` |
 | `src/act_seal.rs` | Seals, plan state, path globs, the superseded-area gate |
-| `src/gate.rs` | `coordinationhub gate` and `coordinationhub plan`, read-only |
+| `src/gate.rs` | `coordinationhub gate`, `plan` and `seals`, read-only |
 | `src/sigillum_core.rs` | Sigillum's core, copied verbatim (SHA-256, `sha256-c1`, stamps) |
 | `src/util.rs` | Clock, paths, limits, file lock |
 | `assets/tools.json` | The 61 tool schemas (the 62nd tool, `who`, is added by the engine) |
