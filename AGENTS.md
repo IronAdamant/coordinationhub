@@ -49,7 +49,7 @@ On Windows the binary is `target/release/coordinationhub.exe`; pass that path. C
 - `src/mcp.rs`: the stdio JSON-RPC server: newline frames or `Content-Length` frames, each at most 1,000,000 bytes.
 - `src/http.rs`: `serve` and `serve-sse`: `POST /call`, `/events`, the dashboard; request checks, the bearer token, limits.
 - `src/waits.rs`: calls that wait run on an engine and thread of their own, so they never hold the server's shared engine.
-- `src/hooks.rs`: `coordinationhub hook`, one process per IDE event: registers the session, locks a file before each write (Write, Edit, MultiEdit, NotebookEdit) and notifies and releases after, gives each subagent its own agent, redacts prompts.
+- `src/hooks.rs`: `coordinationhub hook`, one process per IDE event: registers the session, locks a file before each write tool and notifies and releases after, gives each subagent its own agent, redacts prompts.
 - `src/house.rs`: server housekeeping (stale agents, expired locks, lapsed claims) and event retention.
 - `src/db.rs`: the store: the in-memory `State`, the journal, its file lock, torn-tail recovery, repair and compaction (next section).
 - `src/json.rs`: the strict JSON parser and the writers. Read anything that comes back from the store with `parse_journal` (journal lines) or `parse_stored` (JSON text kept inside rows), never `parse`.
@@ -59,7 +59,7 @@ On Windows the binary is `target/release/coordinationhub.exe`; pass that path. C
 - `src/act_lock.rs`: locks and regions, lock lists (all or nothing, `best_effort`), conflicts, change notifications.
 - `src/act_board.rs`: tasks, messages, work intents, dependencies, the coordinator lease, spawns, broadcasts, handoffs.
 - `src/act_view.rs`: status, the coordination spec and graph, project scan, agent trees, assessment, `who` claims, dashboard rows.
-- `src/act_seal.rs`: the `seals` group: seals, plan state, path globs; `superseded_for` gates `act_lock::acquire`. `src/gate.rs`: `gate` and `plan`, read-only, dispatched before argparse like `hook` and `ready`.
+- `src/act_seal.rs`: the `seals` group: seals, plan state, globs; `superseded_for` gates `act_lock::acquire`. `src/gate.rs`: read-only `gate` and `plan`, dispatched like `hook`.
 - `src/sigillum_core.rs`: Sigillum's core, copied verbatim from a release. Never edit it; `tests/sigillum_copy.rs` checks it against `tests/sigillum/`.
 - `assets/tools.json`: the 61 tool schemas and descriptions plus `tools_version`. `assets/dashboard.html`: the self-contained dashboard page. `assets/monitor_skill.md`: the skill `init --monitor-skill` installs.
 - `examples/bench.rs`: the speed gate; it times this binary over MCP stdio against `examples/bench_baseline.txt`. `examples/check_zero_deps.rs`, `examples/check_no_todos.rs` and `examples/check_no_legacy.rs`: the CI checks.
@@ -76,7 +76,7 @@ On Windows the binary is `target/release/coordinationhub.exe`; pass that path. C
 
 ## Choosing groups
 
-The 62 MCP tools come in eight groups (`GROUPS` in `src/groups.rs`; `assets/tools.json` has 61 schemas, and `who` is added by the engine). `core` is always on. The agent working on a project picks the rest in the project's `AGENTS.md`: one line per agent tool in the first fenced block whose info string is `agent-tools`. `coordinationhub: tools <groups>` keeps only those groups plus `core`; `coordinationhub: disable <groups>` hides some. Tool names work as well as group names. The server rereads the file on the next request and tells the client the tool list changed, so no restart is needed. `COORDINATIONHUB_TOOLS` and `COORDINATIONHUB_DISABLE` in the client's `env` override the matching line. A mistake in the file is reported in the `initialize` instructions and by `status` (`tool_groups_warning`); it never stops the server. The command line is not affected.
+The 62 MCP tools come in eight groups (`GROUPS` in `src/groups.rs`; `assets/tools.json` has 61 schemas, and `who` is added by the engine). `core` is always on. The agent working on a project picks the rest in the project's `AGENTS.md`: one line per agent tool in the first fenced block whose info string is `agent-tools`. `coordinationhub: tools <groups>` keeps only those groups plus `core`; `coordinationhub: disable <groups>` hides some. Tool names work as well as group names. The server rereads the file on the next request; no restart is needed. `COORDINATIONHUB_TOOLS` and `COORDINATIONHUB_DISABLE` in the client's `env` override the matching line. A mistake in the file is reported in the `initialize` instructions and by `status` (`tool_groups_warning`); it never stops the server. The command line is not affected.
 
 | Group | Tools | For |
 | --- | ---: | --- |

@@ -155,7 +155,11 @@ fn the_agent_guides_name_only_paths_in_the_tree() {
 #[test]
 fn agents_md_stays_short() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let size = std::fs::metadata(root.join("AGENTS.md")).unwrap().len();
+    // Counted as LF text, so a Windows checkout (CRLF) measures the same.
+    let size = std::fs::read_to_string(root.join("AGENTS.md"))
+        .unwrap()
+        .replace("\r\n", "\n")
+        .len();
     assert!(size < 12 * 1024, "AGENTS.md is {size} bytes; keep it under 12 KB and point to the longer documents");
 }
 
