@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-06
+
+Published to npm and the MCP Registry. The binary behaves as in 1.6.0.
+
+### Added
+- npm packages: `@iron_adamant/coordinationhub`, a Node launcher (bin `coordinationhub`) with no dependencies, and five platform packages holding the release binary, `@iron_adamant/coordinationhub-linux-x64`, `-linux-arm64`, `-darwin-x64`, `-darwin-arm64` and `-windows-x64`, chosen through `optionalDependencies`. `npm install -g @iron_adamant/coordinationhub`, or `npx -y @iron_adamant/coordinationhub serve-mcp` in an MCP client's config.
+- `server.json`: the MCP Registry entry `io.github.IronAdamant/coordinationhub`, run as `npx @iron_adamant/coordinationhub serve-mcp` over stdio. The launcher's `mcpName` equals it.
+- The release workflow publishes the npm packages after the GitHub Release (an `NPM_TOKEN` secret npm accepts, else trusted publishing over OIDC; always `--provenance`), waits until npm serves the version, then publishes `server.json` with a pinned, signature-checked `mcp-publisher` (GitHub OIDC). A manual run (`workflow_dispatch` with a tag) repeats only those two jobs for an existing release.
+- CI packs the six npm packages and runs the launcher against the release binary (`npm/pack-check.sh`) on every platform with an npm package. `tools_version` is `1.6.1`.
+
 ## [1.6.0] - 2026-12-06
 
 A read-only `seals` command for Mem-Harness's hooks. Tests are in `tests/seals.rs`.

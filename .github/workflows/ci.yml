@@ -30,6 +30,19 @@ jobs:
         run: cargo run --locked --release --example check_zero_deps
       - name: No leftover markers
         run: cargo run --locked --release --example check_no_todos
+      # The npm packages and the launcher, on each OS an npm platform package
+      # exists for (none for Windows arm64).
+      - name: Release build
+        if: matrix.os != 'windows-11-arm'
+        run: cargo build --locked --release
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: matrix.os != 'windows-11-arm'
+        with:
+          node-version: "22"
+      - name: npm pack and launcher
+        if: matrix.os != 'windows-11-arm'
+        shell: bash
+        run: bash npm/pack-check.sh
 
   clippy:
     name: clippy (${{ matrix.os }})

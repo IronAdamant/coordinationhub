@@ -29,6 +29,7 @@ cargo run --release --example check_zero_deps   # no crates, no build script
 cargo run --release --example check_no_todos    # no unfinished markers
 cargo run --release --example check_no_legacy   # nothing starts the old Python program
 cargo build --release
+bash npm/pack-check.sh                          # npm packages, launcher, server.json
 cargo run --release --example bench -- target/release/coordinationhub   # meaningful on CI's Linux runner
 ```
 

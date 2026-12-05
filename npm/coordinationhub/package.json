@@ -1,0 +1,27 @@
+{
+  "name": "@iron_adamant/coordinationhub",
+  "version": "1.6.1",
+  "description": "Launcher for the CoordinationHub binary: a shared board of agents, file locks, tasks and messages for coding agents. The Rust build has no npm dependencies.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IronAdamant/coordinationhub.git"
+  },
+  "mcpName": "io.github.IronAdamant/coordinationhub",
+  "bin": {
+    "coordinationhub": "bin/coordinationhub.js"
+  },
+  "files": [
+    "bin"
+  ],
+  "optionalDependencies": {
+    "@iron_adamant/coordinationhub-linux-x64": "1.6.1",
+    "@iron_adamant/coordinationhub-linux-arm64": "1.6.1",
+    "@iron_adamant/coordinationhub-darwin-x64": "1.6.1",
+    "@iron_adamant/coordinationhub-darwin-arm64": "1.6.1",
+    "@iron_adamant/coordinationhub-windows-x64": "1.6.1"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

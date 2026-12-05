@@ -1,6 +1,6 @@
 # CoordinationHub
 
-Updated 2026-12-06 for 1.6.0. This file lists the tree. `AGENTS.md` describes each module and the store. The Python 0.8.0 program that 1.0.0 replaced is not part of this repository.
+Updated 2026-12-06 for 1.6.1. This file lists the tree. `AGENTS.md` describes each module and the store. The Python 0.8.0 program that 1.0.0 replaced is not part of this repository.
 
 ## Purpose
 
@@ -43,6 +43,9 @@ Live coordination for coding agents: identity, file locks, tasks, messages, hand
 | `examples/check_zero_deps.rs`, `examples/check_no_todos.rs`, `examples/check_no_legacy.rs` | CI checks |
 | `tests/` | Integration tests; `tests/surface.rs` calls every tool, `tests/argparse_goldens.rs` checks command lines against recorded goldens, `tests/multi_agent.rs` runs three sessions on one hub |
 | `scripts/release.sh` | Release check; prints the tag command |
+| `npm/coordinationhub/`, `npm/coordinationhub-*/` | The npm launcher and the five platform packages the release workflow fills |
+| `npm/pack-check.sh` | Packs the npm packages and runs the launcher (CI) |
+| `server.json` | The MCP Registry entry |
 | `scripts/install-hooks.sh`, `scripts/hooks/pre-commit` | Optional local pre-commit checks |
 | `MIGRATION.md` | What changed on purpose |
 | `BENCHMARKS.md` | Measured numbers |

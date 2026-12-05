@@ -36,3 +36,7 @@ screenshots/pasted*
 screenshots/screencapture*
 screenshots/*.xcf
 screenshots/*.psd
+
+# npm platform packages: the release workflow copies the binary in
+npm/*/coordinationhub
+npm/*/coordinationhub.exe

@@ -1,0 +1,21 @@
+{
+  "name": "@iron_adamant/coordinationhub-darwin-arm64",
+  "version": "1.6.1",
+  "description": "Platform binary for CoordinationHub. Populated by the GitHub Release workflow; not published from a pull request.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IronAdamant/coordinationhub.git",
+    "directory": "npm/coordinationhub-darwin-arm64"
+  },
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "files": [
+    "coordinationhub",
+    "coordinationhub.exe"
+  ]
+}
