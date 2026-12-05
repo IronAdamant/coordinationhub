@@ -10,7 +10,9 @@
 #   2. The checkout is on main, has no changes, and matches origin/main.
 #   3. Every place that keeps the version says X.Y.Z: Cargo.toml,
 #      Cargo.lock, assets/tools.json (tools_version), the fallback in
-#      src/validate.rs, and a "## [X.Y.Z]" heading in CHANGELOG.md.
+#      src/validate.rs, a "## [X.Y.Z]" heading in CHANGELOG.md, server.json
+#      (twice) and the six npm/*/package.json files (with the launcher's
+#      optionalDependencies).
 #   4. Unless --skip-checks: cargo test, clippy with -D warnings,
 #      check_zero_deps, check_no_todos and check_no_legacy pass.
 # bench is held to figures from CI's Linux runner and runs there
@@ -18,7 +20,8 @@
 #
 # Pushing the tag runs .github/workflows/release.yml, which refuses a tag
 # that differs from Cargo.toml, builds five binaries, writes SHA256SUMS and
-# publishes the GitHub Release.
+# publishes the GitHub Release, then the npm packages and the MCP Registry
+# entry (server.json and npm/*/package.json must say X.Y.Z too).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -68,11 +71,18 @@ bad=""
 [ "$tools_version" = "$V" ] || bad="$bad\n  assets/tools.json tools_version is $tools_version"
 [ "$fallback_version" = "$V" ] || bad="$bad\n  src/validate.rs tools_version fallback is $fallback_version"
 grep -q "^## \[$V\]" CHANGELOG.md || bad="$bad\n  CHANGELOG.md has no \"## [$V]\" heading"
+server_versions="$(grep -c "\"version\": \"$V\"" server.json || true)"
+[ "$server_versions" = "2" ] || bad="$bad\n  server.json does not say \"version\": \"$V\" twice (server and package)"
+for pkg in npm/coordinationhub npm/coordinationhub-*; do
+  grep -q "^  \"version\": \"$V\"" "$pkg/package.json" || bad="$bad\n  $pkg/package.json version is not $V"
+done
+optional_versions="$(grep -c "\"@iron_adamant/coordinationhub-.*\": \"$V\"" npm/coordinationhub/package.json || true)"
+[ "$optional_versions" = "5" ] || bad="$bad\n  npm/coordinationhub/package.json optionalDependencies do not all say $V"
 if [ -n "$bad" ]; then
   printf "error: the version is not %s everywhere:%b\nFix these in a pull request, merge it, then rerun.\n" "$V" "$bad" >&2
   exit 1
 fi
-echo "OK: Cargo.toml, Cargo.lock, assets/tools.json, src/validate.rs and CHANGELOG.md say $V"
+echo "OK: Cargo.toml, Cargo.lock, assets/tools.json, src/validate.rs, CHANGELOG.md, server.json and npm/ say $V"
 
 # 4. The checks CI runs on every system.
 if [ "$SKIP_CHECKS" = true ]; then
@@ -89,5 +99,5 @@ fi
 echo
 echo "Next, when CI on this commit is green, tag it and push the tag:"
 echo "  git tag -a v$V -m \"CoordinationHub $V\" && git push origin v$V"
-echo "The tag runs Release: five binaries, SHA256SUMS and the GitHub Release."
+echo "The tag runs Release: five binaries, SHA256SUMS, the GitHub Release, npm and the MCP Registry."
 echo "This script did not tag or push anything."

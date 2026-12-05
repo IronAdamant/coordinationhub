@@ -1,5 +1,11 @@
 # LLM_Development.md — CoordinationHub
 
+## 2026-12-06 — 1.6.1: npm and the MCP Registry
+
+- Modelled on Sigillum's `npm/` and release jobs. One launcher file (`npm/coordinationhub/bin/coordinationhub.js`) since there is one binary; the release archives' folder is stripped into `npm/coordinationhub-<id>/`. GitHub assets keep `macos`, npm packages use `darwin` (Node's platform id).
+- Registry name `io.github.IronAdamant/coordinationhub`: mcp-publisher's `github-oidc` login grants `io.github.<repository owner>/*`, so the lowercase repo name does not matter (Relatum and Sigillum use the same form). The package argument `serve-mcp` is a `positional` in `packageArguments`.
+- `npm/pack-check.sh` checks server.json against the packages and versions, packs all six, installs the launcher plus this OS's package into a temp `node_modules`, and checks `--version` and the MCP `initialize` reply (store in a temp folder). CI runs it in the test matrix except Windows arm64 (no npm package).
+
 ## 2026-12-06 — 1.6.0: `coordinationhub seals`
 
 - For Mem-Harness's hooks (hand-back check: `seals --json --owner <agent> --state done`; brief: `seals --json --state open --limit 6`). `gate::seals_main` reads the store with `read_state` (as `gate`/`plan`) and calls `act_seal::seal_ls` with the same arguments, so `--json` cannot drift from the MCP reply; the test compares them byte for byte and checks the journal is unchanged.

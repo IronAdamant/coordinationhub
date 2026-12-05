@@ -6,13 +6,27 @@ It is one Rust binary built from the standard library only: no crates, nothing t
 
 ## Install
 
+From npm (Linux x64 and arm64, macOS x64 and arm64, Windows x64; Node 18 or later runs a small launcher, the binary itself has no npm dependencies):
+
+```bash
+npm install -g @iron_adamant/coordinationhub   # installs `coordinationhub`
+npx -y @iron_adamant/coordinationhub --version  # or run it without installing
+```
+
+From source:
+
 ```bash
 cargo install --path . --locked    # builds and installs `coordinationhub`
+```
+
+Then:
+
+```bash
 coordinationhub init               # optional: IDE hooks in ~/.coordinationhub/hooks.json
 coordinationhub doctor             # check the setup
 ```
 
-Tagged releases attach binaries for Linux x64 and arm64, macOS x64 and arm64, and Windows x64, with `SHA256SUMS`.
+Tagged releases attach binaries for Linux x64 and arm64, macOS x64 and arm64, and Windows x64, with `SHA256SUMS`. The release workflow publishes the same binaries to npm (`@iron_adamant/coordinationhub` and one `@iron_adamant/coordinationhub-<os>-<arch>` package per platform) and lists the server in the MCP Registry as `io.github.IronAdamant/coordinationhub`.
 
 ## Connect an agent
 
@@ -24,6 +38,19 @@ Claude Code (`.mcp.json` at the project root), Cursor (`.cursor/mcp.json`) and o
     "coordinationhub": {
       "command": "coordinationhub",
       "args": ["serve-mcp"]
+    }
+  }
+}
+```
+
+Without a global install, let npx fetch it:
+
+```json
+{
+  "mcpServers": {
+    "coordinationhub": {
+      "command": "npx",
+      "args": ["-y", "@iron_adamant/coordinationhub", "serve-mcp"]
     }
   }
 }
