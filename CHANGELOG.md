@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-06
+
+Seals and plan state, for the Mem-Harness wiring of Sigillum stamps (Sigillum `docs/WIRING.md`, "CoordinationHub: group `seals`"). Every tool keeps working alone; nothing here needs another tool installed. Tests are in `tests/seals.rs` and `tests/sigillum_copy.rs`.
+
+### Added
+- A new eighth tool group, `seals`, on by default, with six tools (62 MCP tools in all):
+  - `seal_put` records where a piece of work lives (`ref`, `<tool>:<reference>` such as `file:src/x.rs` or `libellus:main/q1`), its Sigillum stamp, its owner and its state (`open`, `done`, `superseded`), several at once and all or nothing. Only the owner, an ancestor of the owner in the hub's lineage, or a root agent may change a seal; `expect` makes it compare-and-set. `done` needs `delivers` (`<ref>@<stamp>`), and each `file:` deliverable is hashed and must match. `plan:` refs are kept by the plan tools only.
+  - `seal_check` answers `current`, `stale` (with the current stamp and who changed it), `superseded` (with `replaced_by`) or `unknown` per ref; a `file:` ref without a stamp is hashed by the hub, and a `done` seal lists `delivers_changed`.
+  - `seal_ls` lists seals by owner, state or ref prefix, newest first (200 by default, `more` when there are more).
+  - `plan_set` (objective, next step), `plan_supersede` (an area of project-relative globs marked paused, with `replaced_by` and `reason`, or lifted) and `plan_get`, whose `plan_stamp` is the `sha256-c1` stamp of the canonical plan text. Only root agents (registered, no parent) may change the plan; `expect` takes a plan stamp.
+- The gate: `acquire_lock` refuses a path under a superseded area, even with `force`, with `{"acquired": false, "superseded", "replaced_by", "reason", "error": "paused: do not resume; replaced by <ref> (<reason>)"}` (a list call reports such paths under `superseded`; `retry` stops at once). So the `PreToolUse` hook denies those writes, with that sentence.
+- `coordinationhub gate PATH --agent-id AGENT [--json]`: may this agent write this file now? Exit 0 allow, 1 deny with the reason (`{"allow": false, "reason", "superseded"?, "locked_by"?}`), 2 on an error. It changes nothing: no lock, no agent, no store. Bad arguments exit 2 with the usage and the problem.
+- `coordinationhub plan [--json]`: the plan as `plan_get` gives it (`--json`), or a short readable form (objective, next step, each superseded area with its paths, `replaced_by` and reason, then the plan stamp). Read-only; with no store it prints the empty plan and exits 0. Mem-Harness's SessionStart hook reads it for the brief.
+- `gate` and `plan` are dispatched before the argparse port, as `hook` and `ready` are, so the top-level help, the command lists and the argparse goldens are unchanged (only the four `--version` lines say 1.5.0).
+- A journal table `seals`, keyed by `ref`, carried through commits, reloads and compaction. Older journals read as before.
+- `src/sigillum_core.rs`, Sigillum 0.2.0's core copied verbatim. `tests/sigillum_copy.rs` checks it is a released copy (`tests/sigillum/core-stamps.txt`) and runs Sigillum's conformance vectors (`tests/sigillum/vectors.json`).
+
+### Changed
+- The hook's private SHA-256 is gone; session names are hashed with the embedded core. Names are unchanged (pinned in `tests/seals.rs`).
+- The hook also locks before `MultiEdit` and `NotebookEdit` (whose path is `notebook_path`) and notifies and releases after them, and `init` writes the matcher `Write|Edit|MultiEdit|NotebookEdit`.
+- `tools/list` marks `seal_check`, `seal_ls` and `plan_get` read-only (18 tools); `seal_put`, `plan_set` and `plan_supersede` count as their caller's heartbeat. `tools_version` is `1.5.0`.
+
 ## [1.4.1] - 2026-11-29
 
 The old Python program is gone from this repository. The binary behaves exactly as 1.4.0; only its version number changed.

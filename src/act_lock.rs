@@ -134,6 +134,15 @@ pub fn acquire(
     attempt: i64,
 ) -> Value {
     let norm = normalize_path(document_path, project_root);
+    // A path under a superseded plan area is never locked, not even with
+    // force: the plan says the work there must not be resumed.
+    if let Some(area) = crate::act_seal::superseded_for(state, &norm) {
+        let mut reply = crate::act_seal::refusal(area, &norm);
+        if let Value::Object(pairs) = &mut reply {
+            pairs.push(("attempts".into(), json::i(attempt)));
+        }
+        return reply;
+    }
     let worktree = project_root.map(util::path_str);
     let now = util::now();
     if let Some(pos) = state.locks.iter().position(|lock| {
@@ -289,6 +298,13 @@ fn blocking_locks(
         .collect()
 }
 
+/// The live locks of other agents that would stop `agent_id` writing the
+/// whole file `norm` in `worktree` (any region, any lock type): what the
+/// write hook's exclusive lock would run into. For `coordinationhub gate`.
+pub fn write_blockers(state: &State, norm: &str, agent_id: &str, worktree: Option<&str>) -> Vec<Lock> {
+    blocking_locks(state, norm, agent_id, "exclusive", (None, None), worktree, util::now())
+}
+
 /// True when `agent_id` already holds exactly this lock (a re-acquire
 /// renews it whatever else is on the file).
 fn holds_same(
@@ -358,6 +374,8 @@ pub fn path_list(
 enum Blocked {
     Held(Vec<Lock>),
     Scope(Value),
+    /// Under a superseded plan area: the `act_seal::refusal` reply.
+    Paused(Value),
 }
 
 /// `acquire_lock` with a list of paths, in one store transaction. By
@@ -383,6 +401,10 @@ pub fn acquire_many(
     let mut blocked: Vec<(String, Blocked)> = Vec::new();
     if !best_effort {
         for (_, norm) in paths {
+            if let Some(area) = crate::act_seal::superseded_for(state, norm) {
+                blocked.push((norm.clone(), Blocked::Paused(crate::act_seal::refusal(area, norm))));
+                continue;
+            }
             if holds_same(state, norm, agent_id, region, worktree.as_deref()) {
                 continue;
             }
@@ -421,9 +443,10 @@ pub fn acquire_many(
                 }
                 continue;
             }
-            let why = match reply.get("scope_violation") {
-                Some(hit) => Blocked::Scope(hit.clone()),
-                None => Blocked::Held(blocking_locks(
+            let why = match (reply.get("superseded"), reply.get("scope_violation")) {
+                (Some(_), _) => Blocked::Paused(reply.clone()),
+                (None, Some(hit)) => Blocked::Scope(hit.clone()),
+                (None, None) => Blocked::Held(blocking_locks(
                     state, norm, agent_id, lock_type, region, worktree.as_deref(), now,
                 )),
             };
@@ -443,6 +466,7 @@ pub fn acquire_many(
     let all = blocked.is_empty();
     let mut conflicts: Vec<Value> = Vec::new();
     let mut scope: Vec<Value> = Vec::new();
+    let mut paused: Vec<Value> = Vec::new();
     for (norm, why) in &blocked {
         match why {
             Blocked::Held(held) => {
@@ -460,6 +484,17 @@ pub fn acquire_many(
                 }
             }
             Blocked::Scope(hit) => scope.push(hit.clone()),
+            Blocked::Paused(reply) => {
+                let keep = ["document_path", "superseded", "replaced_by", "reason", "error"];
+                let pairs = reply
+                    .as_object()
+                    .unwrap_or(&[])
+                    .iter()
+                    .filter(|(key, _)| keep.contains(&key.as_str()))
+                    .cloned()
+                    .collect();
+                paused.push(Value::Object(pairs));
+            }
         }
     }
     let holder = if all {
@@ -486,7 +521,13 @@ pub fn acquire_many(
         reply.push(("region_start", json::opt_i(region.0)));
         reply.push(("region_end", json::opt_i(region.1)));
     }
-    if !scope.is_empty() {
+    if let Some(first) = paused.first() {
+        reply.push(("error", first.get("error").cloned().unwrap_or(Value::Null)));
+        reply.push(("superseded", json::arr(paused)));
+        if !scope.is_empty() {
+            reply.push(("scope_violations", json::arr(scope)));
+        }
+    } else if !scope.is_empty() {
         reply.push(("error", json::s("scope_violation")));
         reply.push(("scope_violations", json::arr(scope)));
     }

@@ -1,5 +1,5 @@
 {
-  "tools_version": "1.4.1",
+  "tools_version": "1.5.0",
   "tools": {
     "register_agent": {
       "description": "Join the hub at the start of your work, before taking locks or tasks: returns who else is active, which files are locked and recent changes, plus your own live locks (held_locks) and unread messages after a restart. Pass worktree_root when you work in your own git worktree. Locks matter only when agents share one working tree; heartbeat and hand_back matter always.",
@@ -1610,6 +1610,215 @@
           "child_agent_id"
         ]
       }
+    },
+    "seal_put": {
+      "description": "Record or update where a piece of work lives, its Sigillum stamp, its owner and its state, in one call for several items (all are checked first; one bad item writes none). A new ref is owned by you; an existing one may be changed only by its owner, an ancestor of the owner or a root agent. state done needs delivers (the <ref>@<stamp> of what you delivered; file: ones are hashed now and must match), so done is always checkable. state superseded needs replaced_by. Pass expect (the stamp you last read) to update only if nobody changed it meanwhile. plan: refs are kept by the plan tools.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "You: the agent sealing"
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Seals to create or update (at most 500)",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "description": "Where the thing lives, <tool>:<reference> (reference at most 200 characters, no spaces): file:src/net/client.rs, libellus:main/retry-q, relatum:net/retry-decision"
+                },
+                "stamp": {
+                  "type": "string",
+                  "description": "Its current stamp. A Sigillum stamp, whole: sha256-c1:<64 hex> (canonical text) or sha256:<64 hex> (exact bytes)"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "open",
+                    "done",
+                    "superseded"
+                  ],
+                  "description": "open (default), done or superseded"
+                },
+                "replaced_by": {
+                  "type": "string",
+                  "description": "With state superseded: the ref that replaces it"
+                },
+                "delivers": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "With state done: what was delivered, each <ref>@<stamp>, e.g. file:src/x.rs@sha256-c1:..."
+                },
+                "expect": {
+                  "type": "string",
+                  "description": "Compare-and-set: the stamp you last read; the call fails if the seal's stamp is now different"
+                }
+              },
+              "required": [
+                "ref",
+                "stamp"
+              ]
+            }
+          }
+        },
+        "required": [
+          "agent_id",
+          "items"
+        ]
+      }
+    },
+    "seal_check": {
+      "description": "Check whether what you were given is still current: pass refs and the stamps you hold (several at once). Each answer is current, stale (with the current stamp and who changed it), superseded (with replaced_by) or unknown (never sealed). For a file: ref without a stamp the hub hashes the file itself. A done seal also lists delivers_changed: delivered files that changed since. Changes nothing.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Refs to check (at most 500)",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string",
+                  "description": "Where the thing lives, <tool>:<reference> (reference at most 200 characters, no spaces): file:src/net/client.rs, libellus:main/retry-q, relatum:net/retry-decision"
+                },
+                "stamp": {
+                  "type": "string",
+                  "description": "The stamp you hold. Required except for file: refs (hashed by the hub) and plan: refs"
+                }
+              },
+              "required": [
+                "ref"
+              ]
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      }
+    },
+    "seal_ls": {
+      "description": "Where is the work: list seals by owner, state or ref prefix, newest first (default 200; more: true when there are more). seal_ls state=open lists all open work and whose it is. Changes nothing.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Only seals owned by this agent"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "done",
+              "superseded"
+            ],
+            "description": "Only seals in this state"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Only refs starting with this, e.g. file:src/net/ or libellus:"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Most seals to return (default 200)"
+          }
+        }
+      }
+    },
+    "plan_set": {
+      "description": "Set the plan's objective and its single next step (root agents only: registered with no parent). Omitted fields keep their value. Pass expect (the plan_stamp you last read) so you never overwrite a plan you have not seen. Returns the plan as plan_get does.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "You: a root agent"
+          },
+          "objective": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "What the work is for, one line"
+          },
+          "next_step": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "The single next step, one line"
+          },
+          "expect": {
+            "type": "string",
+            "description": "Compare-and-set: the plan_stamp you last read"
+          }
+        },
+        "required": [
+          "agent_id"
+        ]
+      }
+    },
+    "plan_supersede": {
+      "description": "Mark an area of the work paused or superseded so no agent resumes it (root agents only). paths are project-relative globs (* within a folder, ** across folders, ? one character; a folder covers everything in it); from then on acquire_lock and the write hook refuse those files with \"paused: do not resume; replaced by <ref> (<reason>)\". replaced_by and reason are required. lift=true removes the mark. Returns the plan as plan_get does.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "You: a root agent"
+          },
+          "slug": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Name of the area, e.g. retry-v1 (lower-case letters, digits, -, _ or .); recorded as plan:superseded/<slug>"
+          },
+          "paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Project-relative globs of the files the area covers, e.g. src/net/retry_v1/** or docs/old-*.md"
+          },
+          "replaced_by": {
+            "type": "string",
+            "description": "The ref of what replaces it, e.g. file:src/net/retry_v2.rs or plan:objective"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "Why it must not be resumed, one line"
+          },
+          "lift": {
+            "type": "boolean",
+            "description": "true removes the mark (only slug is needed)"
+          },
+          "expect": {
+            "type": "string",
+            "description": "Compare-and-set: the plan_stamp you last read"
+          }
+        },
+        "required": [
+          "agent_id",
+          "slug"
+        ]
+      }
+    },
+    "plan_get": {
+      "description": "Read the plan: objective, next step, superseded areas (with what replaced them) and plan_stamp, one stamp over all of it. A sub-agent briefed with a plan stamp calls this before acting: if plan_stamp differs, the plan changed after the brief, so stop and re-read. Changes nothing.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
     }
   },
   "dispatch": {
@@ -2070,6 +2279,53 @@
         "from_agent_id",
         "limit"
       ]
+    },
+    "seal_put": {
+      "method": "seal_put",
+      "args": [
+        "agent_id",
+        "items"
+      ]
+    },
+    "seal_check": {
+      "method": "seal_check",
+      "args": [
+        "items"
+      ]
+    },
+    "seal_ls": {
+      "method": "seal_ls",
+      "args": [
+        "owner",
+        "state",
+        "prefix",
+        "limit"
+      ]
+    },
+    "plan_set": {
+      "method": "plan_set",
+      "args": [
+        "agent_id",
+        "objective",
+        "next_step",
+        "expect"
+      ]
+    },
+    "plan_supersede": {
+      "method": "plan_supersede",
+      "args": [
+        "agent_id",
+        "slug",
+        "paths",
+        "replaced_by",
+        "reason",
+        "lift",
+        "expect"
+      ]
+    },
+    "plan_get": {
+      "method": "plan_get",
+      "args": []
     }
   }
 }

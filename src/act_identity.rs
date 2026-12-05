@@ -525,6 +525,9 @@ pub const CALLER_TOOLS: &[&str] = &[
     "acquire_coordinator_lease",
     "manage_leases",
     "hand_back",
+    "seal_put",
+    "plan_set",
+    "plan_supersede",
     "who",
 ];
 

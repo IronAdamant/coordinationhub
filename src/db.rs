@@ -197,6 +197,28 @@ pub struct Lease {
     pub expires_at: f64,
 }
 
+/// A seal: where a piece of work lives (`ref`), its Sigillum stamp, whose
+/// it is and whether it is open, done or superseded. Plan state is kept as
+/// seals with `plan:` refs (`act_seal`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seal {
+    pub seal_ref: String,
+    pub stamp: String,
+    pub owner: String,
+    pub state: String,
+    pub replaced_by: Option<String>,
+    /// For `done`: `<ref>@<stamp>` of each deliverable.
+    pub delivers: Vec<String>,
+    /// Plan text (`plan:objective`, `plan:next`).
+    pub text: Option<String>,
+    /// Globs of a superseded plan area (`plan:superseded/<slug>`).
+    pub paths: Vec<String>,
+    pub reason: Option<String>,
+    pub created_at: f64,
+    pub updated_at: f64,
+    pub updated_by: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dependency {
     pub id: i64,
@@ -311,6 +333,7 @@ pub struct State {
     pub claims: Vec<Claim>,
     pub claim_events: Vec<ClaimEvent>,
     pub hub_events: Vec<HubEvent>,
+    pub seals: Vec<Seal>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -407,6 +430,7 @@ struct Digests {
     claims: std::collections::HashMap<String, u64>,
     claim_events: std::collections::HashMap<String, u64>,
     hub_events: std::collections::HashMap<String, u64>,
+    seals: std::collections::HashMap<String, u64>,
     lineage_rows: std::collections::HashMap<String, u64>,
     descendant_rows: std::collections::HashMap<String, u64>,
     handoff_acks: u64,
@@ -645,7 +669,8 @@ impl Store {
             + s.broadcast_targets.len()
             + s.claims.len()
             + s.claim_events.len()
-            + s.hub_events.len()) as u64
+            + s.hub_events.len()
+            + s.seals.len()) as u64
     }
 
     /// Journal records and live rows, for tests and diagnostics.
@@ -759,6 +784,7 @@ impl Store {
             digest_map(&self.state.claim_events, |row| row.id.to_string(), hash_ce);
         self.digests.hub_events =
             digest_map(&self.state.hub_events, |row| row.id.to_string(), hash_hub);
+        self.digests.seals = digest_map(&self.state.seals, |row| row.seal_ref.clone(), hash_seal);
         self.digests.lineage_rows = digest_map(
             &self.state.lineage,
             |row| format!("{}\u{1f}{}", row.parent_id, row.child_id),
@@ -992,6 +1018,15 @@ impl Store {
             |row| row.id.to_string(),
             hash_hub,
             encode_hub,
+        );
+        sync_map(
+            &mut lines,
+            &mut self.digests.seals,
+            &self.state.seals,
+            "seals",
+            |row| row.seal_ref.clone(),
+            hash_seal,
+            encode_seal,
         );
         let ids = hash_ids(&self.state.ids);
         if ids != self.digests.ids {
@@ -1249,6 +1284,24 @@ fn hash_lease(row: &Lease) -> u64 {
         hash_f(row.acquired_at),
         hash_f(row.ttl),
         hash_f(row.expires_at),
+    ])
+}
+fn hash_seal(row: &Seal) -> u64 {
+    mix(&[
+        hash_str(&row.seal_ref),
+        hash_str(&row.stamp),
+        hash_str(&row.owner),
+        hash_str(&row.state),
+        hash_opt(&row.replaced_by),
+        hash_str(&row.delivers.join("\u{1f}")),
+        row.delivers.len() as u64,
+        hash_opt(&row.text),
+        hash_str(&row.paths.join("\u{1f}")),
+        row.paths.len() as u64,
+        hash_opt(&row.reason),
+        hash_f(row.created_at),
+        hash_f(row.updated_at),
+        hash_str(&row.updated_by),
     ])
 }
 fn hash_dep(row: &Dependency) -> u64 {
@@ -1957,6 +2010,12 @@ fn apply_line(state: &mut State, value: &Value) -> Result<(), String> {
                 |item| item.id.to_string(),
                 |item| item.id.to_string(),
             ),
+            "seals" => upsert(
+                &mut state.seals,
+                decode_seal(row)?,
+                |item| item.seal_ref.clone(),
+                |item| item.seal_ref.clone(),
+            ),
             other => return Err(format!("unknown table {other}")),
         }
         return Ok(());
@@ -1977,6 +2036,7 @@ fn apply_line(state: &mut State, value: &Value) -> Result<(), String> {
             "handoffs" => state.handoffs.retain(|row| row.id.to_string() != id),
             "failures" => state.failures.retain(|row| row.id.to_string() != id),
             "leases" => state.leases.retain(|row| row.lease_name != id),
+            "seals" => state.seals.retain(|row| row.seal_ref != id),
             "dependencies" => state.dependencies.retain(|row| row.id.to_string() != id),
             "spawns" => state.spawns.retain(|row| row.id != id),
             "broadcasts" => state.broadcasts.retain(|row| row.id.to_string() != id),
@@ -2233,6 +2293,23 @@ fn encode_lease(row: &Lease) -> Value {
         ("acquired_at", num(row.acquired_at)),
         ("ttl", num(row.ttl)),
         ("expires_at", num(row.expires_at)),
+    ])
+}
+
+fn encode_seal(row: &Seal) -> Value {
+    json::obj(vec![
+        ("ref", json::s(&row.seal_ref)),
+        ("stamp", json::s(&row.stamp)),
+        ("owner", json::s(&row.owner)),
+        ("state", json::s(&row.state)),
+        ("replaced_by", json::opt_string(&row.replaced_by)),
+        ("delivers", json::string_list(&row.delivers)),
+        ("text", json::opt_string(&row.text)),
+        ("paths", json::string_list(&row.paths)),
+        ("reason", json::opt_string(&row.reason)),
+        ("created_at", num(row.created_at)),
+        ("updated_at", num(row.updated_at)),
+        ("updated_by", json::s(&row.updated_by)),
     ])
 }
 
@@ -2544,6 +2621,28 @@ fn decode_lease(v: &Value) -> Result<Lease, String> {
         acquired_at: num_f(v, "acquired_at"),
         ttl: num_f(v, "ttl"),
         expires_at: num_f(v, "expires_at"),
+    })
+}
+fn decode_seal(v: &Value) -> Result<Seal, String> {
+    let list = |key: &str| -> Vec<String> {
+        v.get(key)
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default()
+    };
+    Ok(Seal {
+        seal_ref: req_str(v, "ref")?,
+        stamp: req_str(v, "stamp")?,
+        owner: req_str(v, "owner")?,
+        state: req_str(v, "state").unwrap_or_else(|_| "open".into()),
+        replaced_by: opt_str(v, "replaced_by"),
+        delivers: list("delivers"),
+        text: opt_str(v, "text"),
+        paths: list("paths"),
+        reason: opt_str(v, "reason"),
+        created_at: num_f(v, "created_at"),
+        updated_at: num_f(v, "updated_at"),
+        updated_by: req_str(v, "updated_by").unwrap_or_default(),
     })
 }
 fn decode_dep(v: &Value) -> Result<Dependency, String> {

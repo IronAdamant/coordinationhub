@@ -331,7 +331,7 @@ fn exactly_the_pure_readers_carry_read_only_hint() {
     let out = child.wait_with_output().unwrap();
     let reply = json::parse(String::from_utf8_lossy(&out.stdout).lines().next().unwrap()).unwrap();
     let tools = reply.get("result").unwrap().get("tools").and_then(Value::as_array).unwrap();
-    assert_eq!(tools.len(), 56);
+    assert_eq!(tools.len(), 62);
     let mut marked: Vec<String> = Vec::new();
     for tool in tools {
         let name = tool.get("name").and_then(Value::as_str).unwrap().to_string();
@@ -345,7 +345,7 @@ fn exactly_the_pure_readers_carry_read_only_hint() {
         "get_agent_relations", "get_agent_status", "get_agent_tree", "get_available_tasks",
         "get_conflicts", "get_contention_hotspots", "get_file_agent_map", "get_hand_backs",
         "get_lock_status", "get_pending_spawns", "is_subagent_stop_requested", "list_agents",
-        "list_locks", "query_tasks", "status",
+        "list_locks", "plan_get", "query_tasks", "seal_check", "seal_ls", "status",
     ];
     assert_eq!(marked, want);
 }
