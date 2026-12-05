@@ -59,7 +59,7 @@ On Windows the binary is `target/release/coordinationhub.exe`; pass that path. C
 - `src/act_lock.rs`: locks and regions, lock lists (all or nothing, `best_effort`), conflicts, change notifications.
 - `src/act_board.rs`: tasks, messages, work intents, dependencies, the coordinator lease, spawns, broadcasts, handoffs.
 - `src/act_view.rs`: status, the coordination spec and graph, project scan, agent trees, assessment, `who` claims, dashboard rows.
-- `src/act_seal.rs`: the `seals` group: seals, plan state, path globs; `superseded_for` gates `act_lock::acquire`. `src/gate.rs`: `coordinationhub gate`, the read-only write decision.
+- `src/act_seal.rs`: the `seals` group: seals, plan state, path globs; `superseded_for` gates `act_lock::acquire`. `src/gate.rs`: `gate` and `plan`, read-only, dispatched before argparse like `hook` and `ready`.
 - `src/sigillum_core.rs`: Sigillum's core, copied verbatim from a release. Never edit it; `tests/sigillum_copy.rs` checks it against `tests/sigillum/`.
 - `assets/tools.json`: the 61 tool schemas and descriptions plus `tools_version`. `assets/dashboard.html`: the self-contained dashboard page. `assets/monitor_skill.md`: the skill `init --monitor-skill` installs.
 - `examples/bench.rs`: the speed gate; it times this binary over MCP stdio against `examples/bench_baseline.txt`. `examples/check_zero_deps.rs`, `examples/check_no_todos.rs` and `examples/check_no_legacy.rs`: the CI checks.

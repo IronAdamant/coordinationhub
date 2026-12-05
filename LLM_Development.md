@@ -7,7 +7,7 @@
 - Root agent means registered with no parent (agents row or lineage). An unregistered id is not root: otherwise any sub-agent that never registered could rewrite the plan. Ownership: owner, any ancestor up the parent chain, or a root.
 - The gate sits at the top of `act_lock::acquire` (and in `acquire_many`'s pre-check), before the same-agent re-acquire and before `force`: a superseded area is never locked. The hook needed only a reason branch; it also now covers MultiEdit and NotebookEdit (`notebook_path`). `acquire_retry` returns at once on a superseded reply.
 - Globs: `*` and `?` within a segment, `**` any number of segments; a glob also covers everything below a folder it matches (so `src/old` gates `src/old/x.rs`). Paths are compared after `normalize_path`, so a path outside the project root (absolute) never matches. Relative lock paths still resolve against the working directory, not the project root.
-- `gate` goes through the argparse port (unlike `hook` and `ready`), so `--agent-id` is checked and `gate --help` works; that put `gate` into every command list in the goldens. It opens `db::Store` directly, not `Engine::open`, so nothing is committed.
+- `gate` and `plan` are dispatched before argparse, like `hook` and `ready`, with their own small argument parsing in `src/gate.rs` (exit 2 and the usage on a bad argument), so the argparse goldens stay as recorded. A first version put `gate` in the catalog; that changed every command list in the goldens and was moved out. Both open `db::Store` directly, not `Engine::open`, so nothing is committed; with no journal they create none.
 
 ## 2026-11-29 — 1.4.1: no Python program in the repository
 

@@ -597,8 +597,97 @@ fn gate_command_allows_denies_and_changes_nothing() {
     assert_eq!(std::fs::read(&journal).unwrap(), before);
     let agents = hub.json(&["list-agents"]);
     assert!(!json::dumps(&agents).contains("ghost"));
-    // Missing --agent-id is an argument error.
-    let out = hub.run(&["gate", "src/a.rs"]);
+    // Bad arguments exit 2 with the usage and what is wrong.
+    for (args, want) in [
+        (vec!["gate", "src/a.rs"], "--agent-id is required"),
+        (vec!["gate", "--agent-id", "w1"], "PATH is required"),
+        (vec!["gate", "a.rs", "b.rs", "--agent-id", "w1"], "one PATH only"),
+        (vec!["gate", "a.rs", "--agent-id", "w1", "--wobble"], "unknown option \"--wobble\""),
+        (vec!["gate", "a.rs", "--agent-id"], "--agent-id needs a value"),
+    ] {
+        let out = hub.run_bare(&args, None);
+        assert_eq!(out.code, 2, "{args:?}");
+        assert!(out.stderr.starts_with("usage: coordinationhub gate PATH --agent-id AGENT"), "{}", out.stderr);
+        assert!(out.stderr.contains(want), "{args:?}: {}", out.stderr);
+    }
+    let out = hub.run_bare(&["gate", "--help"], None);
+    assert_eq!(out.code, 0);
+    assert!(out.stdout.contains("Exit 0 allow, 1 deny"), "{}", out.stdout);
+    // --name=value works too.
+    let out = hub.run(&["gate", "src/v1/x.rs", "--agent-id=w1", "-j"]);
+    assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+}
+
+/// `gate` and `plan` are read before the argparse port, as `hook` and
+/// `ready` are: the top-level help and the command lists stay as recorded
+/// (the goldens in tests/argparse_goldens.rs pin them byte for byte).
+#[test]
+fn gate_and_plan_stay_out_of_the_recorded_command_line() {
+    let hub = Hub::new("nohelp");
+    let out = hub.run_bare(&["--help"], None);
+    assert_eq!(out.code, 0);
+    assert!(!out.stdout.contains("gate") && !out.stdout.contains(",plan"), "{}", out.stdout);
+    let out = hub.run_bare(&["bogus-command"], None);
+    assert!(!out.stderr.contains("gate"), "{}", out.stderr);
+}
+
+#[test]
+fn plan_command_prints_the_plan_and_changes_nothing() {
+    let hub = Hub::new("plancmd");
+    // No store: an empty plan, exit 0, no store created.
+    let out = hub.run(&["plan", "--json"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let empty = json::parse(&out.stdout).unwrap();
+    assert_eq!(empty.get("objective"), Some(&Value::Null));
+    assert_eq!(empty.get("next_step"), Some(&Value::Null));
+    assert_eq!(json::dumps(empty.get("superseded").unwrap()), "[]");
+    assert_eq!(text(&empty, "plan_stamp"), c1("objective: \nnext: \n"));
+    assert!(!hub.store.join("coordination.jsonl").exists());
+    hub.run(&["register", "lead"]);
+    let calls = [
+        (
+            "plan_set",
+            obj(vec![
+                ("agent_id", json::s("lead")),
+                ("objective", json::s("ship v2")),
+                ("next_step", json::s("port the client")),
+            ]),
+        ),
+        (
+            "plan_supersede",
+            obj(vec![
+                ("agent_id", json::s("lead")),
+                ("slug", json::s("v1")),
+                ("paths", json::arr(vec![json::s("src/v1/**"), json::s("docs/v1.md")])),
+                ("replaced_by", json::s("file:src/v2.rs")),
+                ("reason", json::s("rewritten")),
+            ]),
+        ),
+        ("plan_get", obj(vec![])),
+    ];
+    let replies = hub.mcp(&calls);
+    let wanted = replies[2]
+        .get("content")
+        .and_then(Value::as_array)
+        .and_then(|items| items[0].get("text"))
+        .and_then(Value::as_str)
+        .unwrap()
+        .to_string();
+    let journal = hub.store.join("coordination.jsonl");
+    let before = std::fs::read(&journal).unwrap();
+    let out = hub.run(&["plan", "--json"]);
+    assert_eq!((out.code, out.stdout.trim()), (0, wanted.as_str()));
+    let out = hub.run(&["plan"]);
+    assert_eq!(out.code, 0);
+    let stamp = text(&json::parse(&wanted).unwrap(), "plan_stamp").to_string();
+    assert_eq!(
+        out.stdout,
+        format!(
+            "Objective: ship v2\nNext step: port the client\nSuperseded v1: src/v1/**, docs/v1.md; replaced by file:src/v2.rs (rewritten)\nPlan stamp: {stamp}\n"
+        )
+    );
+    assert_eq!(std::fs::read(&journal).unwrap(), before);
+    let out = hub.run(&["plan", "--wobble"]);
     assert_eq!(out.code, 2);
-    assert!(out.stderr.contains("the following arguments are required: --agent-id"), "{}", out.stderr);
+    assert!(out.stderr.contains("unexpected argument"), "{}", out.stderr);
 }

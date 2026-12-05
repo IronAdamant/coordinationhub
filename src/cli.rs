@@ -22,6 +22,14 @@ pub fn main(argv: &[String]) -> i32 {
             as_json,
         );
     }
+    // `gate` and `plan` are additive too: read before the 0.8.0 parser, so the
+    // recorded command lists and top-level help do not change.
+    if argv.first().map(String::as_str) == Some("gate") {
+        return crate::gate::main(&argv[1..]);
+    }
+    if argv.first().map(String::as_str) == Some("plan") {
+        return crate::gate::plan_main(&argv[1..]);
+    }
     let parsed = match crate::argparse::parse(argv) {
         Ok(parsed) => parsed,
         Err(exit) => {
@@ -43,13 +51,6 @@ pub fn main(argv: &[String]) -> i32 {
         "cancel-spawn" => run_cancel_spawn(flags),
         "watch" => run_watch(flags),
         "auto-start-dashboard" => run_auto_dashboard(flags),
-        "gate" => crate::gate::run(
-            flags.storage.as_deref(),
-            flags.project.as_deref(),
-            flags.positionals.first().map(String::as_str).unwrap_or(""),
-            flag(&flags, "agent_id").unwrap_or(""),
-            flags.json,
-        ),
         name => run_tool_command(name, flags),
     }
 }
