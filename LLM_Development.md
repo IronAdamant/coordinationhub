@@ -1,5 +1,10 @@
 # LLM_Development.md — CoordinationHub
 
+## 2026-12-06 — 1.6.0: `coordinationhub seals`
+
+- For Mem-Harness's hooks (hand-back check: `seals --json --owner <agent> --state done`; brief: `seals --json --state open --limit 6`). `gate::seals_main` reads the store with `read_state` (as `gate`/`plan`) and calls `act_seal::seal_ls` with the same arguments, so `--json` cannot drift from the MCP reply; the test compares them byte for byte and checks the journal is unchanged.
+- Arguments are checked before the store is read: `--state` against the three states, `--limit` a whole number >= 1; anything else (a positional too) is "unexpected argument", exit 2 with the usage.
+- Compatibility audit (cross-repo contract rule: tolerate unknown fields in input other tools write). `validate.rs` honours `additionalProperties` but no schema in `assets/tools.json` sets it, so unknown keys were already accepted at every level, and `seal_put`/`seal_check` read items by key. Kept: ignoring cannot widen authority (owner is the caller; ownership, stamp, state and deliverable checks use only known keys) and nothing unknown is stored. Not changed: the journal reader still fails on an unknown table or record kind; that is a newer hub's own store, and skipping rows would let compaction drop them. Hook stdin JSON and `agent-tools` lines were already tolerant (read by key; bad lines are warnings).
 ## 2026-12-06 — 1.5.0: seals, plan state, the write gate
 
 - Contract: Sigillum `docs/WIRING.md`, "CoordinationHub: group `seals`" plus Rules 3 and 4. New `src/act_seal.rs` (six tools), `src/gate.rs` (the command), table `seals` in `db.rs` wired like `leases` (struct, digests, `sync_map`, put/del in apply, encode/decode, row count). Plan state is seals too: `plan:objective`, `plan:next` (text in `text`) and `plan:superseded/<slug>` (`paths`, `replaced_by`, `reason`); a lift is a delete.

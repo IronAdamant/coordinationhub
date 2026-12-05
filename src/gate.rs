@@ -5,9 +5,11 @@
 //! is an error (bad arguments, or a store that cannot be read).
 //!
 //! Also `coordinationhub plan [--json]`: the plan as `plan_get` gives it,
-//! read the same way (an empty plan when there is no store).
+//! read the same way (an empty plan when there is no store), and
+//! `coordinationhub seals [--json] [filters]`: the `seal_ls` reply for the
+//! same filters (`{"seals":[]}` when there is no store).
 //!
-//! Like `hook` and `ready`, both are read before the 0.8.0 argparse port, so
+//! Like `hook` and `ready`, all three are read before the 0.8.0 argparse port, so
 //! the recorded command lists and top-level help are unchanged.
 
 use crate::act_lock;
@@ -259,6 +261,130 @@ pub fn plan_main(args: &[String]) -> i32 {
         println!("{}", json::dumps_tight(&plan));
     } else {
         print!("{}", plan_text(&plan));
+    }
+    0
+}
+
+pub const SEALS_USAGE: &str = "usage: coordinationhub seals [--json] [--owner AGENT] [--state open|done|superseded] [--prefix P] [--limit N] [--storage-dir DIR] [--project-root DIR] [--namespace NS]";
+
+const SEALS_HELP: &str = "List seals, newest first, as seal_ls does. Changes nothing.\n\n  -j, --json          the seal_ls reply as JSON\n  --owner AGENT       only seals owned by this agent\n  --state STATE       only seals in this state: open, done or superseded\n  --prefix P          only refs starting with P, e.g. file:src/ or libellus:\n  --limit N           most seals to list (default 200)\n  --storage-dir DIR   the store (default: as for every command)\n  --project-root DIR  the project root (default: as for every command)\n  --namespace NS      accepted for symmetry; no effect\n\nExit 0, or 2 on bad arguments or an unreadable store.";
+
+/// The readable form of a `seal_ls` reply: one line per seal, then a count.
+pub fn seals_text(reply: &Value) -> String {
+    let rows = reply.get("seals").and_then(Value::as_array).unwrap_or(&[]);
+    let mut out = String::new();
+    for row in rows {
+        let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("");
+        out.push_str(&format!("{}  {}  {}  {}", text("ref"), text("state"), text("owner"), text("stamp")));
+        if let Some(by) = row.get("replaced_by").and_then(Value::as_str) {
+            out.push_str(&format!("  -> {by}"));
+        }
+        out.push('\n');
+    }
+    let more = reply.get("more").and_then(Value::as_bool) == Some(true);
+    match (rows.len(), more) {
+        (0, _) => out.push_str("No seals\n"),
+        (1, false) => out.push_str("1 seal\n"),
+        (n, false) => out.push_str(&format!("{n} seals\n")),
+        (n, true) => out.push_str(&format!("{n} seals (more match; raise --limit)\n")),
+    }
+    out
+}
+
+/// The `seal_ls` arguments and output choices `seals` was given.
+#[derive(Debug, Default)]
+pub struct SealsArgs {
+    pub json: bool,
+    pub filters: Vec<(&'static str, Value)>,
+    pub storage: Option<std::path::PathBuf>,
+    pub project: Option<std::path::PathBuf>,
+}
+
+/// Parses the arguments after `seals`. `Ok(None)` is `-h`/`--help`.
+pub fn seals_parse(args: &[String]) -> Result<Option<SealsArgs>, String> {
+    let mut out = SealsArgs::default();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = args[index].as_str();
+        let (name, inline) = match arg.split_once('=') {
+            Some((name, value)) if name.starts_with("--") => (name, Some(value.to_string())),
+            _ => (arg, None),
+        };
+        let mut value = |flag: &str| -> Result<String, String> {
+            if let Some(value) = inline.clone() {
+                return Ok(value);
+            }
+            index += 1;
+            args.get(index).cloned().ok_or_else(|| format!("{flag} needs a value"))
+        };
+        let mut set = |key: &'static str, value: Value| {
+            out.filters.retain(|(name, _)| *name != key);
+            out.filters.push((key, value));
+        };
+        match name {
+            "-h" | "--help" => return Ok(None),
+            "-j" | "--json" => out.json = true,
+            "--owner" => set("owner", json::s(value("--owner")?)),
+            "--prefix" => set("prefix", json::s(value("--prefix")?)),
+            "--state" => {
+                let state = value("--state")?;
+                if !matches!(state.as_str(), "open" | "done" | "superseded") {
+                    return Err(format!("--state must be one of open, done, superseded (got {state:?})"));
+                }
+                set("state", json::s(state));
+            }
+            "--limit" => {
+                let text = value("--limit")?;
+                match text.parse::<i64>() {
+                    Ok(limit) if limit >= 1 => set("limit", json::i(limit)),
+                    _ => return Err(format!("--limit must be a whole number, 1 or more (got {text:?})")),
+                }
+            }
+            "--storage-dir" => out.storage = Some(value("--storage-dir")?.into()),
+            "--project-root" => out.project = Some(value("--project-root")?.into()),
+            "--namespace" => {
+                value("--namespace")?;
+            }
+            other => return Err(format!("unexpected argument {other:?}")),
+        }
+        index += 1;
+    }
+    Ok(Some(out))
+}
+
+/// `coordinationhub seals [--json] [filters]`: the seals as `seal_ls`
+/// lists them, read-only. Exit 0, or 2 on bad arguments or an unreadable
+/// store.
+pub fn seals_main(args: &[String]) -> i32 {
+    let args = match seals_parse(args) {
+        Ok(Some(args)) => args,
+        Ok(None) => {
+            println!("{SEALS_USAGE}\n\n{SEALS_HELP}");
+            return 0;
+        }
+        Err(err) => {
+            eprintln!("{SEALS_USAGE}\ncoordinationhub seals: error: {err}");
+            return 2;
+        }
+    };
+    let state = match read_state(args.storage.as_deref(), args.project.as_deref()) {
+        Ok(state) => state.unwrap_or_default(),
+        Err(err) => {
+            eprintln!("Error: {err}");
+            return 2;
+        }
+    };
+    let reply = match act_seal::seal_ls(&state, &json::obj(args.filters)) {
+        Ok(reply) => reply,
+        Err(err) => {
+            eprintln!("{SEALS_USAGE}\ncoordinationhub seals: error: {err}");
+            return 2;
+        }
+    };
+    if args.json {
+        println!("{}", json::dumps_tight(&reply));
+    } else {
+        print!("{}", seals_text(&reply));
     }
     0
 }

@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-06
+
+A read-only `seals` command for Mem-Harness's hooks. Tests are in `tests/seals.rs`.
+
+### Added
+- `coordinationhub seals [--json] [--owner AGENT] [--state open|done|superseded] [--prefix P] [--limit N]`: the seals as `seal_ls` lists them. `--json` prints exactly the `seal_ls` reply for the same filters; without it, one line per seal (`<ref>  <state>  <owner>  <stamp>`, plus `  -> <replaced_by>` when superseded), then `N seals` (`1 seal`; `(more match; raise --limit)` when cut off) or `No seals`. With no store it prints `{"seals":[]}` or `No seals`, exits 0 and creates nothing. It writes nothing and registers no one; bad arguments exit 2 with the usage. `--storage-dir`, `--project-root` and `--namespace` (no effect) are accepted as for `gate` and `plan`. Mem-Harness calls `seals --json --owner <agent> --state done` (the hand-back check) and `seals --json --state open --limit 6` (the brief's open work).
+- Like `gate` and `plan`, `seals` is dispatched before the argparse port, so the top-level help, the command lists and the goldens are unchanged (only the four `--version` lines say 1.6.0). `tools_version` is `1.6.0`.
+
+### Compatibility
+- Input other tools write may carry keys this version does not know. A `seal_put` or `seal_check` item key it does not know (a newer Mem-Harness feed) is ignored, as it was in 1.5.0; this is now pinned by a test. Ignoring one grants nothing: the owner is always the caller, nothing overrides the ownership, state, stamp or deliverable checks, and the key is not stored. Unknown top-level tool arguments were and are accepted the same way.
+
 ## [1.5.0] - 2026-12-06
 
 Seals and plan state, for the Mem-Harness wiring of Sigillum stamps (Sigillum `docs/WIRING.md`, "CoordinationHub: group `seals`"). Every tool keeps working alone; nothing here needs another tool installed. Tests are in `tests/seals.rs` and `tests/sigillum_copy.rs`.

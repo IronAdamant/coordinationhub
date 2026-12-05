@@ -22,13 +22,16 @@ pub fn main(argv: &[String]) -> i32 {
             as_json,
         );
     }
-    // `gate` and `plan` are additive too: read before the 0.8.0 parser, so the
+    // `gate`, `plan` and `seals` are additive too: read before the 0.8.0 parser, so the
     // recorded command lists and top-level help do not change.
     if argv.first().map(String::as_str) == Some("gate") {
         return crate::gate::main(&argv[1..]);
     }
     if argv.first().map(String::as_str) == Some("plan") {
         return crate::gate::plan_main(&argv[1..]);
+    }
+    if argv.first().map(String::as_str) == Some("seals") {
+        return crate::gate::seals_main(&argv[1..]);
     }
     let parsed = match crate::argparse::parse(argv) {
         Ok(parsed) => parsed,
