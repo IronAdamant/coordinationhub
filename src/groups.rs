@@ -91,6 +91,10 @@ pub const GROUPS: &[(&str, &[&str])] = &[
         ],
     ),
     ("diagnostics", &["scan_project", "load_coordination_spec", "run_assessment"]),
+    (
+        "seals",
+        &["seal_put", "seal_check", "seal_ls", "plan_set", "plan_supersede", "plan_get"],
+    ),
 ];
 
 /// The group a tool belongs to.

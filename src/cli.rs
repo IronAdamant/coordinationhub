@@ -43,6 +43,13 @@ pub fn main(argv: &[String]) -> i32 {
         "cancel-spawn" => run_cancel_spawn(flags),
         "watch" => run_watch(flags),
         "auto-start-dashboard" => run_auto_dashboard(flags),
+        "gate" => crate::gate::run(
+            flags.storage.as_deref(),
+            flags.project.as_deref(),
+            flags.positionals.first().map(String::as_str).unwrap_or(""),
+            flag(&flags, "agent_id").unwrap_or(""),
+            flags.json,
+        ),
         name => run_tool_command(name, flags),
     }
 }
@@ -1008,14 +1015,14 @@ fn hook_config(command: &str) -> String {
             (
                 "PreToolUse",
                 json::arr(vec![
-                    block("Write|Edit", 5, Some("Acquiring file lock")),
+                    block("Write|Edit|MultiEdit|NotebookEdit", 5, Some("Acquiring file lock")),
                     block("Agent", 5, Some("Stashing sub-agent task")),
                 ]),
             ),
             (
                 "PostToolUse",
                 json::arr(vec![
-                    block("Write|Edit", 5, None),
+                    block("Write|Edit|MultiEdit|NotebookEdit", 5, None),
                     block(
                         "mcp__stele-context__index",
                         5,

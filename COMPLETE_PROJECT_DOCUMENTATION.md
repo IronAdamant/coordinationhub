@@ -1,6 +1,6 @@
 # CoordinationHub
 
-Updated 2026-11-29 for 1.4.1. This file lists the tree. `AGENTS.md` describes each module and the store. The Python 0.8.0 program that 1.0.0 replaced is not part of this repository.
+Updated 2026-12-06 for 1.5.0. This file lists the tree. `AGENTS.md` describes each module and the store. The Python 0.8.0 program that 1.0.0 replaced is not part of this repository.
 
 ## Purpose
 
@@ -32,8 +32,11 @@ Live coordination for coding agents: identity, file locks, tasks, messages, hand
 | `src/act_lock.rs` | Locks, conflicts, notifications |
 | `src/act_board.rs` | Tasks, messages, leases, spawns, handoffs |
 | `src/act_view.rs` | Status, graph, scan, tree, assessment, `who` |
+| `src/act_seal.rs` | Seals, plan state, path globs, the superseded-area gate |
+| `src/gate.rs` | `coordinationhub gate`, the read-only write decision |
+| `src/sigillum_core.rs` | Sigillum's core, copied verbatim (SHA-256, `sha256-c1`, stamps) |
 | `src/util.rs` | Clock, paths, limits, file lock |
-| `assets/tools.json` | The 55 tool schemas (the 56th tool, `who`, is added by the engine) |
+| `assets/tools.json` | The 61 tool schemas (the 62nd tool, `who`, is added by the engine) |
 | `assets/dashboard.html` | Dashboard page |
 | `assets/monitor_skill.md` | The skill `init --monitor-skill` installs |
 | `examples/bench.rs`, `examples/bench_baseline.txt` | The speed gate and the figures it holds each row to |
@@ -48,7 +51,7 @@ Live coordination for coding agents: identity, file locks, tasks, messages, hand
 
 ## Counts
 
-The live MCP tool list has 56 tools: the 55 schemas in `assets/tools.json` plus `who`. `GROUPS` in `src/groups.rs` puts each of the 56 in one of seven groups, and `tests/tool_groups.rs` checks that every listed tool is in exactly one group and that the list has 56.
+The live MCP tool list has 62 tools: the 61 schemas in `assets/tools.json` plus `who`. `GROUPS` in `src/groups.rs` puts each of the 62 in one of eight groups, and `tests/tool_groups.rs` checks that every listed tool is in exactly one group and that the list has 62.
 
 ## Removed in the Rust tree
 

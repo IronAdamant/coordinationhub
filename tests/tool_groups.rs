@@ -6,8 +6,9 @@ use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
 /// The 50 tools of 0.8.0, `who`, the three handoff tools added in 1.1.0,
-/// and `hand_back` and `get_hand_backs` added in 1.4.0.
-const TOTAL: usize = 56;
+/// `hand_back` and `get_hand_backs` added in 1.4.0, and the six `seals`
+/// tools added in 1.5.0.
+const TOTAL: usize = 62;
 
 /// Run `serve-mcp` with the given switches; send initialize, tools/list and
 /// the given tool calls; return every reply line.
@@ -207,7 +208,7 @@ fn active_groups_are_reported_once_switched() {
     let instructions = replies[0].get("result").unwrap().get("instructions").and_then(Value::as_str);
     assert_eq!(
         instructions.map(|text| text.lines().next().unwrap_or("")),
-        Some(r#"CoordinationHub tool groups on: core, locks; off: tasks, messages, spawn, agents, diagnostics. Change them in AGENTS.md with an agent-tools line "coordinationhub: tools <groups>" or "coordinationhub: disable <groups>"."#)
+        Some(r#"CoordinationHub tool groups on: core, locks; off: tasks, messages, spawn, agents, diagnostics, seals. Change them in AGENTS.md with an agent-tools line "coordinationhub: tools <groups>" or "coordinationhub: disable <groups>"."#)
     );
     let (text, _) = tool_text(&replies[2]);
     let status = json::parse(&text).unwrap();
@@ -223,7 +224,7 @@ fn an_unknown_name_exits_2_with_one_line() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(stderr.lines().count(), 1);
     assert!(stderr.starts_with(
-        r#"COORDINATIONHUB_DISABLE: unknown group "lokcs"; groups: core, locks, tasks, messages, spawn, agents, diagnostics; tools: register_agent, "#
+        r#"COORDINATIONHUB_DISABLE: unknown group "lokcs"; groups: core, locks, tasks, messages, spawn, agents, diagnostics, seals; tools: register_agent, "#
     ));
     let (out, _) = session(&[("COORDINATIONHUB_TOOLS", "locks,teh_tasks")], &[]);
     assert_eq!(out.status.code(), Some(2));
@@ -286,7 +287,7 @@ fn agents_md_block_chooses_the_groups() {
     want.extend(group("tasks"));
     assert_eq!(sorted(names(&replies)), sorted(want));
     let instructions = replies[0].get("result").unwrap().get("instructions").and_then(Value::as_str).unwrap();
-    assert!(instructions.starts_with("CoordinationHub tool groups on: core, locks, tasks; off: messages, spawn, agents, diagnostics."));
+    assert!(instructions.starts_with("CoordinationHub tool groups on: core, locks, tasks; off: messages, spawn, agents, diagnostics, seals."));
     assert_eq!(instructions.lines().count(), 2);
     assert_eq!(instructions.lines().last(), Some(coordinationhub::mcp::WHEN_TO_USE));
 }
@@ -305,7 +306,7 @@ fn the_solo_setting_leaves_only_core() {
     assert_eq!(sorted(names(&replies)), sorted(group("core")));
     let instructions = replies[0].get("result").unwrap().get("instructions").and_then(Value::as_str).unwrap();
     assert!(
-        instructions.starts_with("CoordinationHub tool groups on: core; off: locks, tasks, messages, spawn, agents, diagnostics."),
+        instructions.starts_with("CoordinationHub tool groups on: core; off: locks, tasks, messages, spawn, agents, diagnostics, seals."),
         "{instructions}"
     );
     let (text, is_error) = tool_text(&replies[2]);
@@ -357,7 +358,7 @@ fn file_mistakes_are_warnings_not_failures() {
     assert_eq!(lines.len(), 4);
     assert_eq!(
         lines[0],
-        r#"AGENTS.md agent-tools: unknown group "lokcs" for coordinationhub; groups: core, locks, tasks, messages, spawn, agents, diagnostics"#
+        r#"AGENTS.md agent-tools: unknown group "lokcs" for coordinationhub; groups: core, locks, tasks, messages, spawn, agents, diagnostics, seals"#
     );
     assert_eq!(lines[1], r#"AGENTS.md agent-tools: group "core" is always on and cannot be disabled for coordinationhub"#);
     assert!(lines[2].starts_with("CoordinationHub tool groups on: "));

@@ -6,7 +6,6 @@ use crate::db::Spawn;
 use crate::engine::Engine;
 use crate::json::{self, Value};
 use crate::util;
-use std::fmt::Write as _;
 
 const PREFIX: &str = "cc";
 
@@ -24,12 +23,12 @@ pub fn handle(engine: &mut Engine, event: &Value) -> Option<Value> {
             on_prompt(engine, session, prompt);
             None
         }
-        "PreToolUse" if tool == "Write" || tool == "Edit" => on_pre_write(engine, event, session),
+        "PreToolUse" if is_write(tool) => on_pre_write(engine, event, session),
         "PreToolUse" if tool == "Agent" => {
             stash(engine, event, session);
             None
         }
-        "PostToolUse" if tool == "Write" || tool == "Edit" => {
+        "PostToolUse" if is_write(tool) => {
             on_post_write(engine, event, session);
             None
         }
@@ -52,6 +51,23 @@ pub fn handle(engine: &mut Engine, event: &Value) -> Option<Value> {
         "SessionEnd" => on_session_end(engine, session),
         _ => None,
     }
+}
+
+/// The IDE tools that write a file: their PreToolUse takes the file's lock
+/// (refused for a locked file or a superseded plan area) and their
+/// PostToolUse notifies and releases.
+fn is_write(tool: &str) -> bool {
+    matches!(tool, "Write" | "Edit" | "MultiEdit" | "NotebookEdit")
+}
+
+/// The file a write event names: `file_path`, or `notebook_path` for
+/// NotebookEdit.
+fn written_path(event: &Value) -> Option<&str> {
+    let input = event.get("tool_input")?;
+    input
+        .get("file_path")
+        .and_then(Value::as_str)
+        .or_else(|| input.get("notebook_path").and_then(Value::as_str))
 }
 
 fn session_agent(session_id: &str) -> String {
@@ -236,10 +252,7 @@ fn on_prompt(engine: &mut Engine, session: &str, prompt: &str) {
 }
 
 fn on_pre_write(engine: &mut Engine, event: &Value, session: &str) -> Option<Value> {
-    let path = event
-        .get("tool_input")
-        .and_then(|v| v.get("file_path"))
-        .and_then(Value::as_str)?;
+    let path = written_path(event)?;
     let agent = resolve(engine, event, session);
     ensure(engine, &agent, None, raw_id(event));
     let _ = engine.call(
@@ -294,6 +307,12 @@ fn on_pre_write(engine: &mut Engine, event: &Value, session: &str) -> Option<Val
 /// the agent ID it is given, so that would break another agent's work.
 fn denied_reason(path: &str, result: &Value) -> String {
     let next = "Do not edit it now. Message the holder (send_message), wait for the lock (wait_for_locks, or acquire_lock with retry=true), or work on another file meanwhile.";
+    if result.get("superseded").is_some() {
+        let why = result.get("error").and_then(Value::as_str).unwrap_or("paused: do not resume");
+        return format!(
+            "[CoordinationHub] {path}: {why}. The plan marks this area superseded; plan_get shows the plan. Work on what replaced it instead, or ask the lead agent."
+        );
+    }
     if let Some(scope) = result.get("scope_violation") {
         let why = scope
             .get("message")
@@ -318,11 +337,7 @@ fn denied_reason(path: &str, result: &Value) -> String {
 }
 
 fn on_post_write(engine: &mut Engine, event: &Value, session: &str) {
-    let Some(path) = event
-        .get("tool_input")
-        .and_then(|v| v.get("file_path"))
-        .and_then(Value::as_str)
-    else {
+    let Some(path) = written_path(event) else {
         return;
     };
     let agent = resolve(engine, event, session);
@@ -773,143 +788,8 @@ fn hex_token(chars: &[char], index: usize) -> Option<(usize, &'static str)> {
     Some((end, "[REDACTED_HEX]"))
 }
 
+/// SHA-256 of `text` as lowercase hex, from the embedded Sigillum core.
 fn sha256_hex(text: &str) -> String {
-    let mut hash = Sha256::new();
-    hash.update(text.as_bytes());
-    hash.finish().iter().fold(String::with_capacity(64), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
-}
-
-struct Sha256 {
-    state: [u32; 8],
-    buffer: [u8; 64],
-    filled: usize,
-    bits: u64,
-}
-
-impl Sha256 {
-    fn new() -> Self {
-        Self {
-            state: [
-                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-                0x5be0cd19,
-            ],
-            buffer: [0; 64],
-            filled: 0,
-            bits: 0,
-        }
-    }
-
-    fn update(&mut self, data: &[u8]) {
-        self.bits += (data.len() as u64) * 8;
-        let mut rest = data;
-        if self.filled > 0 {
-            let take = rest.len().min(64 - self.filled);
-            self.buffer[self.filled..self.filled + take].copy_from_slice(&rest[..take]);
-            self.filled += take;
-            rest = &rest[take..];
-            if self.filled == 64 {
-                let block = self.buffer;
-                self.compress(&block);
-                self.filled = 0;
-            }
-        }
-        while rest.len() >= 64 {
-            self.compress(&rest[..64]);
-            rest = &rest[64..];
-        }
-        self.buffer[..rest.len()].copy_from_slice(rest);
-        self.filled = rest.len();
-    }
-
-    fn finish(mut self) -> [u8; 32] {
-        let mut block = [0_u8; 64];
-        block[..self.filled].copy_from_slice(&self.buffer[..self.filled]);
-        block[self.filled] = 0x80;
-        if self.filled >= 56 {
-            self.compress(&block);
-            block = [0; 64];
-        }
-        block[56..].copy_from_slice(&self.bits.to_be_bytes());
-        self.compress(&block);
-        let mut out = [0_u8; 32];
-        for (index, word) in self.state.iter().enumerate() {
-            out[index * 4..index * 4 + 4].copy_from_slice(&word.to_be_bytes());
-        }
-        out
-    }
-
-    fn compress(&mut self, block: &[u8]) {
-        const K: [u32; 64] = [
-            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-            0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-            0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-            0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-            0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-            0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-            0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-            0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-            0xc67178f2,
-        ];
-        let mut words = [0_u32; 64];
-        for index in 0..16 {
-            words[index] = u32::from_be_bytes([
-                block[index * 4],
-                block[index * 4 + 1],
-                block[index * 4 + 2],
-                block[index * 4 + 3],
-            ]);
-        }
-        for index in 16..64 {
-            let s0 = words[index - 15].rotate_right(7)
-                ^ words[index - 15].rotate_right(18)
-                ^ (words[index - 15] >> 3);
-            let s1 = words[index - 2].rotate_right(17)
-                ^ words[index - 2].rotate_right(19)
-                ^ (words[index - 2] >> 10);
-            words[index] = words[index - 16]
-                .wrapping_add(s0)
-                .wrapping_add(words[index - 7])
-                .wrapping_add(s1);
-        }
-        let mut a = self.state[0];
-        let mut b = self.state[1];
-        let mut c = self.state[2];
-        let mut d = self.state[3];
-        let mut e = self.state[4];
-        let mut f = self.state[5];
-        let mut g = self.state[6];
-        let mut h = self.state[7];
-        for index in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ (!e & g);
-            let temp1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[index])
-                .wrapping_add(words[index]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-        self.state[0] = self.state[0].wrapping_add(a);
-        self.state[1] = self.state[1].wrapping_add(b);
-        self.state[2] = self.state[2].wrapping_add(c);
-        self.state[3] = self.state[3].wrapping_add(d);
-        self.state[4] = self.state[4].wrapping_add(e);
-        self.state[5] = self.state[5].wrapping_add(f);
-        self.state[6] = self.state[6].wrapping_add(g);
-        self.state[7] = self.state[7].wrapping_add(h);
-    }
+    use crate::sigillum_core::sha256;
+    sha256::hex(&sha256::digest(text.as_bytes()))
 }

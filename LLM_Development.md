@@ -1,5 +1,14 @@
 # LLM_Development.md — CoordinationHub
 
+## 2026-12-06 — 1.5.0: seals, plan state, the write gate
+
+- Contract: Sigillum `docs/WIRING.md`, "CoordinationHub: group `seals`" plus Rules 3 and 4. New `src/act_seal.rs` (six tools), `src/gate.rs` (the command), table `seals` in `db.rs` wired like `leases` (struct, digests, `sync_map`, put/del in apply, encode/decode, row count). Plan state is seals too: `plan:objective`, `plan:next` (text in `text`) and `plan:superseded/<slug>` (`paths`, `replaced_by`, `reason`); a lift is a delete.
+- `src/sigillum_core.rs` is Sigillum 0.2.0's file, verbatim (stamp `sha256-c1:6272dfaa...`); it replaced the hook's private SHA-256. The vectors test reads `tests/sigillum/vectors.json` with this crate's `json::parse`, as EMBEDDING.md says.
+- Root agent means registered with no parent (agents row or lineage). An unregistered id is not root: otherwise any sub-agent that never registered could rewrite the plan. Ownership: owner, any ancestor up the parent chain, or a root.
+- The gate sits at the top of `act_lock::acquire` (and in `acquire_many`'s pre-check), before the same-agent re-acquire and before `force`: a superseded area is never locked. The hook needed only a reason branch; it also now covers MultiEdit and NotebookEdit (`notebook_path`). `acquire_retry` returns at once on a superseded reply.
+- Globs: `*` and `?` within a segment, `**` any number of segments; a glob also covers everything below a folder it matches (so `src/old` gates `src/old/x.rs`). Paths are compared after `normalize_path`, so a path outside the project root (absolute) never matches. Relative lock paths still resolve against the working directory, not the project root.
+- `gate` goes through the argparse port (unlike `hook` and `ready`), so `--agent-id` is checked and `gate --help` works; that put `gate` into every command list in the goldens. It opens `db::Store` directly, not `Engine::open`, so nothing is committed.
+
 ## 2026-11-29 — 1.4.1: no Python program in the repository
 
 - Owner's decision: the old implementation is not used anywhere any more, and its tag is deleted after this release. Removed: the parity harness, the python-legacy CI job, Python in the benchmark gate, the doc-script ports and `pyport` (about 6,400 lines). They all read or ran the Python tree; none read this one.

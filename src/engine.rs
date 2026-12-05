@@ -3,6 +3,7 @@
 use crate::act_board;
 use crate::act_identity;
 use crate::act_lock;
+use crate::act_seal;
 use crate::act_view::{self, Graph};
 use crate::db::{self, Store};
 use crate::json::{self, Value};
@@ -612,6 +613,12 @@ impl Engine {
                     ])
                 }
             }
+            "seal_put" => act_seal::seal_put(state, args, root_ref)?,
+            "seal_check" => act_seal::seal_check(state, args, root_ref)?,
+            "seal_ls" => act_seal::seal_ls(state, args)?,
+            "plan_set" => act_seal::plan_set(state, args)?,
+            "plan_supersede" => act_seal::plan_supersede(state, args)?,
+            "plan_get" => act_seal::plan_get(state),
             other => return Err(validate::unknown_tool(&self.schema, other)),
         })
     }
@@ -952,7 +959,8 @@ impl Engine {
                 let root = engine.project_root.clone();
                 acquire_from_args(&mut engine.store.state, args, root.as_deref(), current)
             })??;
-            if result.get("acquired").and_then(Value::as_bool) == Some(true) {
+            // A superseded area stays refused however long one waits.
+            if result.get("acquired").and_then(Value::as_bool) == Some(true) || result.get("superseded").is_some() {
                 return Ok(result);
             }
             if attempt < max_retries {
@@ -1310,6 +1318,9 @@ pub const READ_ONLY_TOOLS: &[&str] = &[
     "get_available_tasks",
     "get_pending_spawns",
     "is_subagent_stop_requested",
+    "seal_check",
+    "seal_ls",
+    "plan_get",
 ];
 
 fn read_only(tool: &str, args: &Value) -> bool {

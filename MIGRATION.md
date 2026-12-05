@@ -96,6 +96,16 @@ Each item has a test in `tests/round6.rs`.
 - **`coordinationhub ready [--json]`** is new. It is read before the 0.8.0 parser, so the top-level help does not list it.
 - **Server instructions** always carry one when-to-use line (before: none unless a group switch was set). With `MEM_HARNESS_TOOL_PREFIX` set, tool names in descriptions, hints and errors carry the prefix and hints that name a hidden tool are left out.
 
+### Changed in 1.5.0 for agents: seals, plan state and the write gate
+
+Each item has a test in `tests/seals.rs`.
+
+- **New `seals` group** (on by default): `seal_put`, `seal_check`, `seal_ls`, `plan_set`, `plan_supersede`, `plan_get`; 62 tools in all. 0.8.0 had none of them. An allowlist (`coordinationhub: tools ...`, `COORDINATIONHUB_TOOLS`) that does not name `seals` hides them; a disable list leaves them on.
+- **`acquire_lock` refuses a path under a superseded plan area**, even with `force`, with `superseded`, `replaced_by`, `reason` and the `error` "paused: do not resume; replaced by <ref> (<reason>)". With no area marked, every lock reply is as before.
+- **The write hook** locks before `Write`, `Edit`, `MultiEdit` and `NotebookEdit` (0.8.0: `Write` and `Edit`), and `init` writes that matcher; it denies a write under a superseded area with the sentence above.
+- **`coordinationhub gate PATH --agent-id AGENT [--json]`** is new (exit 0 allow, 1 deny, 2 error; it changes nothing). It goes through the argparse port, so it is listed in every command list and the top-level help, and an unknown command's error names it: the argparse goldens now end their command lists with `gate`. This is the one deliberate change to recorded command-line output in 1.5.0.
+- **`readOnlyHint`** is on 18 tools (adds `seal_check`, `seal_ls`, `plan_get`).
+
 ### Changed in 1.3.0 for agents
 
 Locks, hooks and CLI output. Each item below has a test in `tests/locks_hooks_cli.rs`.

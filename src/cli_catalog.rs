@@ -8,7 +8,7 @@
 //! `NO_EFFECT` (0.8.0 described a SQLite replica and cache this binary
 //! does not have); every such row names the constant. The 1.4.0 rows
 //! (`acquire-lock` and `release-lock` take several paths, `acquire-lock
-//! --best-effort`) are marked too.
+//! --best-effort`) are marked too, and so is the 1.5.0 `gate` command.
 //! Help text, usage, and errors are formatted from these tables at run time
 //! by `crate::argparse`, so the terminal width is honoured the way argparse does.
 
@@ -1114,6 +1114,20 @@ pub static COMMANDS: &[Command] = &[
             Arg { flags: &["--replica"], dest: "replica", kind: Kind::StoreTrue, ty: Ty::Str, nargs: Nargs::Zero, choices: &[], help: NO_EFFECT, required: false },
             Arg { flags: &[], dest: "child_agent_id", kind: Kind::Store, ty: Ty::Str, nargs: Nargs::One, choices: &[], help: Some("Child agent ID to wait for"), required: true },
             Arg { flags: &["--timeout"], dest: "timeout", kind: Kind::Store, ty: Ty::Float, nargs: Nargs::One, choices: &[], help: Some("Timeout in seconds (default: 30)"), required: false },
+        ],
+    },
+    // 1.5.0 addition: the write gate, read-only (src/gate.rs).
+    Command {
+        name: "gate",
+        help: "May an agent write a file now? Exit 0 allow, 1 deny (changes nothing)",
+        args: &[
+            Arg { flags: &["-h", "--help"], dest: "help", kind: Kind::Help, ty: Ty::Str, nargs: Nargs::Zero, choices: &[], help: Some("show this help message and exit"), required: false },
+            Arg { flags: &["--storage-dir"], dest: "storage_dir", kind: Kind::Store, ty: Ty::Str, nargs: Nargs::One, choices: &[], help: None, required: false },
+            Arg { flags: &["--project-root"], dest: "project_root", kind: Kind::Store, ty: Ty::Str, nargs: Nargs::One, choices: &[], help: None, required: false },
+            Arg { flags: &["--namespace"], dest: "namespace", kind: Kind::Store, ty: Ty::Str, nargs: Nargs::One, choices: &[], help: None, required: false },
+            Arg { flags: &["-j", "--json"], dest: "json_output", kind: Kind::StoreTrue, ty: Ty::Str, nargs: Nargs::Zero, choices: &[], help: Some("Emit structured JSON output instead of text"), required: false },
+            Arg { flags: &[], dest: "path", kind: Kind::Store, ty: Ty::Str, nargs: Nargs::One, choices: &[], help: Some("The file the agent wants to write"), required: true },
+            Arg { flags: &["--agent-id"], dest: "agent_id", kind: Kind::Store, ty: Ty::Str, nargs: Nargs::One, choices: &[], help: Some("The agent that wants to write it"), required: true },
         ],
     },
 ];
