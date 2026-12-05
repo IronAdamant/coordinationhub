@@ -1,5 +1,5 @@
 {
-  "tools_version": "1.6.0",
+  "tools_version": "1.6.1",
   "tools": {
     "register_agent": {
       "description": "Join the hub at the start of your work, before taking locks or tasks: returns who else is active, which files are locked and recent changes, plus your own live locks (held_locks) and unread messages after a restart. Pass worktree_root when you work in your own git worktree. Locks matter only when agents share one working tree; heartbeat and hand_back matter always.",
