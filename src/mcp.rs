@@ -19,7 +19,13 @@ struct AgentsFile {
 
 impl AgentsFile {
     fn new(root: &Path) -> AgentsFile {
-        let path = root.join("AGENTS.md");
+        let a = root.join("AGENTS.md");
+        let path = if a.is_file() {
+            a
+        } else {
+            let g = root.join("GEMINI.md");
+            if g.is_file() { g } else { a }
+        };
         let stamp = stamp(&path);
         AgentsFile { path, stamp }
     }

@@ -8,38 +8,83 @@ use crate::json::{self, Value};
 use crate::util;
 
 const PREFIX: &str = "cc";
+const AGY_PREFIX: &str = "agy";
+
+fn is_agy(event: &Value) -> bool {
+    event.get("hookEventName").is_some()
+        || event.get("conversationId").is_some()
+        || event.get("toolCall").is_some()
+}
+
+fn vendor(event: &Value) -> &'static str {
+    if is_agy(event) {
+        AGY_PREFIX
+    } else {
+        PREFIX
+    }
+}
 
 pub fn handle(engine: &mut Engine, event: &Value) -> Option<Value> {
-    let name = event.get("hook_event_name").and_then(Value::as_str).unwrap_or("");
-    let tool = event.get("tool_name").and_then(Value::as_str).unwrap_or("");
-    let session = event.get("session_id").and_then(Value::as_str).unwrap_or("");
+    let agy = is_agy(event);
+    let name = event
+        .get("hook_event_name")
+        .or_else(|| event.get("hookEventName"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let tool = event
+        .get("tool_name")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            event
+                .get("toolCall")
+                .and_then(|tc| tc.get("name"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("");
+    let session = event
+        .get("session_id")
+        .or_else(|| event.get("conversationId"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let prefix = vendor(event);
     match name {
         "SessionStart" => {
-            ensure(engine, &session_agent(session), None, None);
-            None
+            ensure_with(engine, &session_agent_with(prefix, session), None, None, prefix);
+            if agy { Some(json::obj(vec![])) } else { None }
         }
-        "UserPromptSubmit" => {
-            let prompt = event.get("prompt").and_then(Value::as_str).unwrap_or("");
-            on_prompt(engine, session, prompt);
-            None
+        "UserPromptSubmit" | "PreInvocation" => {
+            let prompt = event
+                .get("prompt")
+                .or_else(|| event.get("lastUserInput"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            on_prompt_with(engine, prefix, session, prompt);
+            if agy { Some(json::obj(vec![])) } else { None }
         }
         "PreToolUse" if is_write(tool) => on_pre_write(engine, event, session),
         "PreToolUse" if tool == "Agent" => {
             stash(engine, event, session);
-            None
+            if agy {
+                Some(json::obj(vec![("decision", json::s("allow"))]))
+            } else {
+                None
+            }
         }
+        "PreToolUse" if agy => Some(json::obj(vec![("decision", json::s("allow"))])),
         "PostToolUse" if is_write(tool) => {
             on_post_write(engine, event, session);
-            None
+            if agy { Some(json::obj(vec![])) } else { None }
         }
         "PostToolUse" if tool == "mcp__stele-context__index" => {
             on_index(engine, event, session);
-            None
+            if agy { Some(json::obj(vec![])) } else { None }
         }
         "PostToolUse" if tool == "mcp__trammel__claim_step" => {
             on_claim(engine, event, session);
-            None
+            if agy { Some(json::obj(vec![])) } else { None }
         }
+        "PostToolUse" if agy => Some(json::obj(vec![])),
+        "Stop" if agy => Some(json::obj(vec![("decision", json::s("allow"))])),
         "SubagentStart" => {
             on_subagent_start(engine, event, session);
             None
@@ -57,21 +102,47 @@ pub fn handle(engine: &mut Engine, event: &Value) -> Option<Value> {
 /// (refused for a locked file or a superseded plan area) and their
 /// PostToolUse notifies and releases.
 fn is_write(tool: &str) -> bool {
-    matches!(tool, "Write" | "Edit" | "MultiEdit" | "NotebookEdit")
+    matches!(
+        tool,
+        "Write"
+            | "Edit"
+            | "MultiEdit"
+            | "NotebookEdit"
+            | "write_file"
+            | "edit_file"
+            | "write_to_file"
+            | "replace_file_content"
+            | "multi_replace_file_content"
+    )
 }
 
-/// The file a write event names: `file_path`, or `notebook_path` for
-/// NotebookEdit.
+/// The file a write event names: `file_path` or `notebook_path` (Claude Code),
+/// or `toolCall.args.{Path,TargetFile,path,file_path}` (AGY).
 fn written_path(event: &Value) -> Option<&str> {
-    let input = event.get("tool_input")?;
-    input
-        .get("file_path")
-        .and_then(Value::as_str)
-        .or_else(|| input.get("notebook_path").and_then(Value::as_str))
+    if let Some(input) = event.get("tool_input") {
+        if let Some(p) = input
+            .get("file_path")
+            .and_then(Value::as_str)
+            .or_else(|| input.get("notebook_path").and_then(Value::as_str))
+        {
+            return Some(p);
+        }
+    }
+    let args = event.get("toolCall").and_then(|tc| tc.get("args"))?;
+    for key in ["Path", "TargetFile", "path", "file_path", "target_file"] {
+        if let Some(p) = args.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn session_agent_with(prefix: &str, session_id: &str) -> String {
+    format!("hub.{prefix}.{}", sanitize(session_id))
 }
 
 fn session_agent(session_id: &str) -> String {
-    format!("hub.{PREFIX}.{}", sanitize(session_id))
+    session_agent_with(PREFIX, session_id)
 }
 
 fn sanitize(session_id: &str) -> String {
@@ -181,6 +252,16 @@ fn child_for_raw(engine: &mut Engine, session: &str, raw: &str, kind: &str) -> (
 }
 
 fn ensure(engine: &mut Engine, agent_id: &str, parent: Option<&str>, raw: Option<&str>) {
+    ensure_with(engine, agent_id, parent, raw, PREFIX);
+}
+
+fn ensure_with(
+    engine: &mut Engine,
+    agent_id: &str,
+    parent: Option<&str>,
+    raw: Option<&str>,
+    prefix: &str,
+) {
     let _ = engine.store.begin();
     let existing = engine
         .store
@@ -209,7 +290,7 @@ fn ensure(engine: &mut Engine, agent_id: &str, parent: Option<&str>, raw: Option
         parent,
         &worktree,
         raw,
-        Some(PREFIX),
+        Some(prefix),
         engine.graph.is_some(),
         &url,
     );
@@ -224,11 +305,11 @@ fn ensure(engine: &mut Engine, agent_id: &str, parent: Option<&str>, raw: Option
 fn resolve(engine: &mut Engine, event: &Value, session: &str) -> String {
     match raw_id(event) {
         Some(raw) => child_for_raw(engine, session, raw, &subagent_type(event)).0,
-        None => session_agent(session),
+        None => session_agent_with(vendor(event), session),
     }
 }
 
-fn on_prompt(engine: &mut Engine, session: &str, prompt: &str) {
+fn on_prompt_with(engine: &mut Engine, prefix: &str, session: &str, prompt: &str) {
     let prompt = redact(prompt.trim());
     if prompt.is_empty() {
         return;
@@ -240,8 +321,8 @@ fn on_prompt(engine: &mut Engine, session: &str, prompt: &str) {
         format!("{cut}...")
     };
     let summary = summary.split_whitespace().collect::<Vec<_>>().join(" ");
-    let agent = session_agent(session);
-    ensure(engine, &agent, None, None);
+    let agent = session_agent_with(prefix, session);
+    ensure_with(engine, &agent, None, None, prefix);
     let _ = engine.call(
         "update_agent_status",
         &json::obj(vec![
@@ -252,9 +333,17 @@ fn on_prompt(engine: &mut Engine, session: &str, prompt: &str) {
 }
 
 fn on_pre_write(engine: &mut Engine, event: &Value, session: &str) -> Option<Value> {
-    let path = written_path(event)?;
+    let agy = is_agy(event);
+    let prefix = vendor(event);
+    let Some(path) = written_path(event) else {
+        return if agy {
+            Some(json::obj(vec![("decision", json::s("allow"))]))
+        } else {
+            None
+        };
+    };
     let agent = resolve(engine, event, session);
-    ensure(engine, &agent, None, raw_id(event));
+    ensure_with(engine, &agent, None, raw_id(event), prefix);
     let _ = engine.call(
         "admin_locks",
         &json::obj(vec![
@@ -273,6 +362,9 @@ fn on_pre_write(engine: &mut Engine, event: &Value, session: &str) -> Option<Val
         )
         .unwrap_or(json::obj(vec![("acquired", json::b(false))]));
     if result.get("acquired").and_then(Value::as_bool) == Some(true) {
+        if agy {
+            return Some(json::obj(vec![("decision", json::s("allow"))]));
+        }
         return Some(json::obj(vec![(
             "hookSpecificOutput",
             json::obj(vec![
@@ -290,14 +382,25 @@ fn on_pre_write(engine: &mut Engine, event: &Value, session: &str) -> Option<Val
         .and_then(Value::as_str)
         .unwrap_or("unknown");
     if holder == agent {
-        return None;
+        return if agy {
+            Some(json::obj(vec![("decision", json::s("allow"))]))
+        } else {
+            None
+        };
+    }
+    let reason = denied_reason(path, &result);
+    if agy {
+        return Some(json::obj(vec![
+            ("decision", json::s("deny")),
+            ("reason", json::s(reason)),
+        ]));
     }
     Some(json::obj(vec![(
         "hookSpecificOutput",
         json::obj(vec![
             ("hookEventName", json::s("PreToolUse")),
             ("permissionDecision", json::s("deny")),
-            ("permissionDecisionReason", json::s(denied_reason(path, &result))),
+            ("permissionDecisionReason", json::s(reason)),
         ]),
     )]))
 }

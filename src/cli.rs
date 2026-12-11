@@ -1200,6 +1200,15 @@ fn run_hook(flags: Flags) -> i32 {
     let cwd = event
         .get("cwd")
         .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            event
+                .get("workspacePaths")
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.first())
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+        })
         .map(PathBuf::from)
         .or(flags.project.clone());
     let mut engine = match Engine::open(flags.storage.as_deref(), cwd.as_deref(), &flags.namespace) {
