@@ -24,6 +24,28 @@ fn vendor(event: &Value) -> &'static str {
     }
 }
 
+/// Fail-open protojson reply for an AGY hook when the hub cannot open.
+pub fn fail_open_reply(event: &Value) -> Option<Value> {
+    if !is_agy(event) {
+        return None;
+    }
+    let name = event
+        .get("hookEventName")
+        .or_else(|| event.get("hook_event_name"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    match name {
+        "PreToolUse" | "Stop" => Some(json::obj(vec![("decision", json::s("allow"))])),
+        _ => Some(json::obj(vec![])),
+    }
+}
+
+fn tool_args(event: &Value) -> Option<&Value> {
+    event
+        .get("tool_input")
+        .or_else(|| event.get("toolCall").and_then(|tc| tc.get("args")))
+}
+
 pub fn handle(engine: &mut Engine, event: &Value) -> Option<Value> {
     let agy = is_agy(event);
     let name = event
@@ -52,7 +74,7 @@ pub fn handle(engine: &mut Engine, event: &Value) -> Option<Value> {
             ensure_with(engine, &session_agent_with(prefix, session), None, None, prefix);
             if agy { Some(json::obj(vec![])) } else { None }
         }
-        "UserPromptSubmit" | "PreInvocation" => {
+        "UserPromptSubmit" => {
             let prompt = event
                 .get("prompt")
                 .or_else(|| event.get("lastUserInput"))
@@ -61,6 +83,26 @@ pub fn handle(engine: &mut Engine, event: &Value) -> Option<Value> {
             on_prompt_with(engine, prefix, session, prompt);
             if agy { Some(json::obj(vec![])) } else { None }
         }
+        "PreInvocation" => {
+            // AGY fires PreInvocation before every model call in a turn (0, 1, 2...).
+            // Only update current_task on the first invocation so later tool rounds
+            // do not overwrite task updates made mid-turn.
+            let first = event
+                .get("invocationNum")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                == 0;
+            if first {
+                let prompt = event
+                    .get("lastUserInput")
+                    .or_else(|| event.get("prompt"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                on_prompt_with(engine, prefix, session, prompt);
+            }
+            if agy { Some(json::obj(vec![])) } else { None }
+        }
+        "PostInvocation" if agy => Some(json::obj(vec![])),
         "PreToolUse" if is_write(tool) => on_pre_write(engine, event, session),
         "PreToolUse" if tool == "Agent" => {
             stash(engine, event, session);
@@ -93,7 +135,7 @@ pub fn handle(engine: &mut Engine, event: &Value) -> Option<Value> {
             on_subagent_stop(engine, event, session);
             None
         }
-        "SessionEnd" => on_session_end(engine, session),
+        "SessionEnd" => on_session_end(engine, event, session),
         _ => None,
     }
 }
@@ -601,7 +643,7 @@ fn on_subagent_stop(engine: &mut Engine, event: &Value, session: &str) {
 
 fn on_index(engine: &mut Engine, event: &Value, session: &str) {
     let agent = resolve(engine, event, session);
-    let input = event.get("tool_input");
+    let input = tool_args(event);
     let mut paths = Vec::new();
     if let Some(path) = input
         .and_then(|v| v.get("document_path"))
@@ -631,8 +673,8 @@ fn on_index(engine: &mut Engine, event: &Value, session: &str) {
 
 fn on_claim(engine: &mut Engine, event: &Value, session: &str) {
     let agent = resolve(engine, event, session);
-    ensure(engine, &agent, None, raw_id(event));
-    let input = event.get("tool_input");
+    ensure_with(engine, &agent, None, raw_id(event), vendor(event));
+    let input = tool_args(event);
     let step = input
         .and_then(|v| v.get("step_id"))
         .and_then(Value::as_str)
@@ -655,8 +697,9 @@ fn on_claim(engine: &mut Engine, event: &Value, session: &str) {
     );
 }
 
-fn on_session_end(engine: &mut Engine, session: &str) -> Option<Value> {
-    let agent = session_agent(session);
+fn on_session_end(engine: &mut Engine, event: &Value, session: &str) -> Option<Value> {
+    let agy = is_agy(event);
+    let agent = session_agent_with(vendor(event), session);
     let status = engine
         .call("status", &json::obj(vec![]))
         .unwrap_or(json::obj(vec![]));
@@ -690,6 +733,9 @@ fn on_session_end(engine: &mut Engine, session: &str) -> Option<Value> {
         "deregister_agent",
         &json::obj(vec![("agent_id", json::s(agent))]),
     );
+    if agy {
+        return Some(json::obj(vec![]));
+    }
     Some(json::obj(vec![(
         "hookSpecificOutput",
         json::obj(vec![
@@ -895,4 +941,144 @@ fn hex_token(chars: &[char], index: usize) -> Option<(usize, &'static str)> {
 fn sha256_hex(text: &str) -> String {
     use crate::sigillum_core::sha256;
     sha256::hex(&sha256::digest(text.as_bytes()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_engine(tag: &str) -> (std::path::PathBuf, Engine) {
+        let dir = std::env::temp_dir().join(format!("chub-agy-hooks-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = dir.join("store");
+        let engine = Engine::open(Some(&store), Some(&dir), "default").unwrap();
+        (dir, engine)
+    }
+
+    #[test]
+    fn agy_lifecycle_hooks_use_agy_prefix_and_protojson() {
+        let (dir, mut engine) = temp_engine("lifecycle");
+
+        // SessionStart registers hub.agy.<id> with ide_vendor = "agy" and emits {}.
+        let start = json::obj(vec![
+            ("hookEventName", json::s("SessionStart")),
+            ("conversationId", json::s("conv-alpha-123")),
+            ("cwd", json::s(dir.to_string_lossy())),
+        ]);
+        let reply = handle(&mut engine, &start).unwrap();
+        assert_eq!(json::dumps(&reply), "{}");
+        let agent = engine.store.state.agent("hub.agy.conv-alpha-1").unwrap();
+        assert_eq!(agent.ide_vendor.as_deref(), Some("agy"));
+
+        // PreInvocation invocationNum=0 updates current_task; invocationNum=1 does not overwrite it.
+        let pre0 = json::obj(vec![
+            ("hookEventName", json::s("PreInvocation")),
+            ("conversationId", json::s("conv-alpha-123")),
+            ("invocationNum", Value::Int(0)),
+            ("lastUserInput", json::s("Fix macOS build")),
+        ]);
+        assert_eq!(json::dumps(&handle(&mut engine, &pre0).unwrap()), "{}");
+        let task_of = |engine: &mut Engine, id: &str| -> Option<String> {
+            engine
+                .call("get_agent_status", &json::obj(vec![("agent_id", json::s(id))]))
+                .ok()
+                .and_then(|v| v.get("current_task").and_then(Value::as_str).map(String::from))
+        };
+        assert_eq!(
+            task_of(&mut engine, "hub.agy.conv-alpha-1").as_deref(),
+            Some("Fix macOS build")
+        );
+
+        let _ = engine.call(
+            "update_agent_status",
+            &json::obj(vec![
+                ("agent_id", json::s("hub.agy.conv-alpha-1")),
+                ("current_task", json::s("trammel:plan/step-2")),
+            ]),
+        );
+        let pre1 = json::obj(vec![
+            ("hookEventName", json::s("PreInvocation")),
+            ("conversationId", json::s("conv-alpha-123")),
+            ("invocationNum", Value::Int(1)),
+            ("lastUserInput", json::s("Fix macOS build")),
+        ]);
+        assert_eq!(json::dumps(&handle(&mut engine, &pre1).unwrap()), "{}");
+        assert_eq!(
+            task_of(&mut engine, "hub.agy.conv-alpha-1").as_deref(),
+            Some("trammel:plan/step-2")
+        );
+
+        // PreToolUse edit_file acquires lock and allows; second AGY session is denied with protojson.
+        let target = dir.join("src/lib.rs");
+        let pre_write_1 = json::obj(vec![
+            ("hookEventName", json::s("PreToolUse")),
+            ("conversationId", json::s("conv-alpha-123")),
+            (
+                "toolCall",
+                json::obj(vec![
+                    ("name", json::s("edit_file")),
+                    ("args", json::obj(vec![("Path", json::s(target.to_string_lossy()))])),
+                ]),
+            ),
+        ]);
+        let r1 = handle(&mut engine, &pre_write_1).unwrap();
+        assert_eq!(r1.get("decision").and_then(Value::as_str), Some("allow"));
+
+        let pre_write_2 = json::obj(vec![
+            ("hookEventName", json::s("PreToolUse")),
+            ("conversationId", json::s("conv-beta-456")),
+            (
+                "toolCall",
+                json::obj(vec![
+                    ("name", json::s("write_file")),
+                    ("args", json::obj(vec![("Path", json::s(target.to_string_lossy()))])),
+                ]),
+            ),
+        ]);
+        let r2 = handle(&mut engine, &pre_write_2).unwrap();
+        assert_eq!(r2.get("decision").and_then(Value::as_str), Some("deny"));
+        assert!(r2
+            .get("reason")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.contains("hub.agy.conv-alpha-1")));
+
+        // PostToolUse releases the lock and returns {}.
+        let post_write = json::obj(vec![
+            ("hookEventName", json::s("PostToolUse")),
+            ("conversationId", json::s("conv-alpha-123")),
+            (
+                "toolCall",
+                json::obj(vec![
+                    ("name", json::s("edit_file")),
+                    ("args", json::obj(vec![("Path", json::s(target.to_string_lossy()))])),
+                ]),
+            ),
+        ]);
+        assert_eq!(json::dumps(&handle(&mut engine, &post_write).unwrap()), "{}");
+
+        // Second session can now acquire the lock.
+        let r2_after = handle(&mut engine, &pre_write_2).unwrap();
+        assert_eq!(r2_after.get("decision").and_then(Value::as_str), Some("allow"));
+
+        // Stop and PostInvocation emit valid AGY protojson.
+        let stop = json::obj(vec![
+            ("hookEventName", json::s("Stop")),
+            ("conversationId", json::s("conv-alpha-123")),
+        ]);
+        assert_eq!(
+            handle(&mut engine, &stop)
+                .unwrap()
+                .get("decision")
+                .and_then(Value::as_str),
+            Some("allow")
+        );
+        let post_inv = json::obj(vec![
+            ("hookEventName", json::s("PostInvocation")),
+            ("conversationId", json::s("conv-alpha-123")),
+        ]);
+        assert_eq!(json::dumps(&handle(&mut engine, &post_inv).unwrap()), "{}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
