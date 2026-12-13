@@ -1,109 +1,100 @@
 # AGENTS.md: CoordinationHub
 
-The guide for an agent working on this repository. `README.md` is the user guide, `MIGRATION.md` is for users coming from the Python 0.8.0 program, `CHANGELOG.md` the releases.
+Single-file reference for AI coding agents working in or integrating with CoordinationHub (`v1.7.0`). See `README.md` for user docs, `MIGRATION.md` for 0.8.0 differences, `CHANGELOG.md` for releases, and `COMPLETE_PROJECT_DOCUMENTATION.md` for extended architecture notes.
 
-## What this is
+## Purpose & Suite Role
 
-CoordinationHub is a shared board for coding agents on one project: agent identity and lineage, file locks (whole files or line ranges), a task board with dependencies, work intents, messages, broadcasts, handoffs, a coordinator lease, a sub-agent spawn registry and a live dashboard. Agents reach it over MCP stdio (`coordinationhub serve-mcp`), the command line, or HTTP (`serve`, `serve-sse`).
+CoordinationHub is the **live multi-agent coordination, lock, seal-registry, and write-gate owner** of the IronAdamant suite (Mem-Harness): agent identity and lineage, file and line-range locks, task board with dependencies, work intents, messages, broadcasts, handoffs and hand-backs, coordinator lease, sub-agent spawn registry, Sigillum seal registry, plan state, pre-wave scope validation, seam-defect signaling, and an offline HTTP dashboard (`serve`, `serve-sse`).
 
-It is one binary built from the Rust standard library. Version 1.0.0 rewrote the Python 0.8.0 program with the same tools, commands, flags and replies. That program is not part of this repository: nothing here fetches, installs, runs or compares against it (`check_no_legacy` enforces it), and the older Python releases on PyPI are frozen and unsupported. There is no Python package and no SQLite here.
+- **Single-owner boundary:** CoordinationHub owns live `locks`, `tasks`, `messages`, `seals`, plan state, and the write gate.
+- **Out of scope:** Shared handoff notes (Relatum), private agent scratchpads and cost ledgers (Libellus), standalone hashing or signature verification (Sigillum), code maps (stele-context), verified code-change plans (Trammel), test impact (Chisel). CoordinationHub records seals for external refs without reading other tools' stores.
+- **Zero legacy:** Version 1.0.0 replaced the older Python 0.8.0 program with one std-only Rust binary. There is no Python package and no SQLite here (`examples/check_no_legacy.rs` and `tests/no_legacy.rs` enforce this).
 
-## Hard rules
+## Hard Invariants
 
-- **Std only.** `[dependencies]` and `[dev-dependencies]` stay empty: no crates, no build script, nothing installed at run time. Operating-system calls go through hand-declared FFI, as in `src/util.rs` and `src/rand.rs`. `check_zero_deps` enforces it.
-- **Behaviour is what the tests record.** The goldens in `tests/argparse_goldens.rs` and this repository's own tests define every tool, command, flag and reply shape. A change to any of them is deliberate: it updates the tests and goldens it touches and `CHANGELOG.md`, and `MIGRATION.md` when it differs from what 0.8.0 users knew.
-- **Rust 1.83.** `rust-toolchain.toml` pins 1.83.0 and `Cargo.toml` says `rust-version = "1.83"`. Do not raise either.
-- **No slower than the recorded figures.** `benchmark-gate` in CI runs `bench`, which starts only this binary and fails a row that takes longer than three times its figure in `examples/bench_baseline.txt` plus 0.02 s. Replace the figures only with numbers CI printed.
-- **Errors say** what is wrong, which field, what is expected and what to do next. MCP replies are compact JSON (`json::dumps_tight`).
-- **No unfinished markers** in `src/` or `tests/` (`check_no_todos`).
-- **The old program stays out** (`check_no_legacy`, `tests/no_legacy.rs`): no workflow, test, example or script fetches it, installs it or starts a Python interpreter for it, and no guide names its tag. A product use of such text goes in that check's `ALLOWED` list, by path, with its reason.
-- **Tests.** Every fix gets a test that fails without it, in the style of `tests/round5.rs` or `tests/wire_storage.rs`. The goldens in `tests/argparse_goldens.rs` are the answers the command line has always given (recorded once from the 0.8.0 parser); do not edit them to make a failure pass, only with a deliberate, documented change.
-- **Docs travel with the code**: `README.md`, `CHANGELOG.md`, `MIGRATION.md`, the tool descriptions in `assets/tools.json`, this file, and a top entry in `LLM_Development.md` for significant changes.
+- **Std only (zero third-party crates):** `[dependencies]` and `[dev-dependencies]` in `Cargo.toml` stay empty, no build script, and `Cargo.lock` holds strictly 1 package (`coordinationhub`). OS calls use hand-declared FFI in `src/util.rs` and `src/rand.rs`. Enforced by `examples/check_zero_deps.rs`.
+- **Rust 1.83 pinned:** `rust-toolchain.toml` pins 1.83.0 and `Cargo.toml` sets `rust-version = "1.83"`. Do not raise either.
+- **Frozen `src/sigillum_core.rs`:** Verbatim copy from a Sigillum release; never edit it (`tests/sigillum_copy.rs` verifies its stamp against `tests/sigillum/`).
+- **Read-side non-creation (#153):** Read-only CLI commands (`gate`, `plan`, `seals`, `validate-wave`, `ready`, `doctor`) must never create `.coordinationhub/`, take write locks, or register agents on an untouched repo.
+- **Recorded behaviour & goldens:** `tests/argparse_goldens.rs` and `src/cli_catalog.rs` lock CLI help, flags, and error shapes from 0.8.0. Additive subcommands (`hook`, `ready`, `gate`, `plan`, `seals`, `validate-wave`, `seam-defect`) dispatch before the argparse port so top-level help and goldens stay intact.
+- **Strict vs stored JSON:** Parse incoming requests with `json::parse` (strict RFC 8259, depth 128, finite numbers, no duplicate keys, 1,000,000 byte frame limit). Always read journal and stored text with `parse_journal` or `parse_stored` in `src/json.rs`. MCP replies use compact JSON (`json::dumps_tight`).
+- **Benchmark gate & hygiene:** `examples/bench.rs` must stay within `3x + 0.02 s` of `examples/bench_baseline.txt`. Zero unfinished markers in `src/` or `tests/` (`examples/check_no_todos.rs`).
+- **Doc path & size contract (`tests/doc_paths.rs`):** Every inline code path or relative link outside fenced blocks in `AGENTS.md`, `CLAUDE.md`, and `COMPLETE_PROJECT_DOCUMENTATION.md` must exist in the repository tree, and `AGENTS.md` must stay strictly under 12 KB (12,288 bytes LF).
 
-## Before a pull request
+## Section 2 (`v1.7.0`) Features & Schemas
 
-```bash
-cargo test --release
-cargo clippy --all-targets -- -D warnings      # rustup component add clippy --toolchain 1.83.0
-cargo run --release --example check_zero_deps   # no crates, no build script
-cargo run --release --example check_no_todos    # no unfinished markers
-cargo run --release --example check_no_legacy   # nothing starts the old Python program
-cargo build --release
-bash npm/pack-check.sh                          # npm packages, launcher, server.json
-cargo run --release --example bench -- target/release/coordinationhub   # meaningful on CI's Linux runner
-```
+- **Write-gate scope enforcement (`src/gate.rs`, `src/act_lock.rs`):** `coordinationhub gate PATH --agent-id AGENT [--json]` checks superseded plan globs, other agents' live locks, and the caller's declared `scope` (prefixes plus `*`, `?`, `**` globs) even with no prior `acquire_lock`. Denies with `{"allow":false,"reason":...,"scope_violation":{...}}` (exit 1; allow exit 0; error exit 2).
+- **Project-root path anchoring (`src/util.rs`):** `util::normalize_path` anchors relative lock and scope paths against `--project-root` rather than process CWD.
+- **Coordinator depth cap (`src/act_identity.rs`):** `register_agent` enforces `MAX_COORDINATOR_DEPTH = 2` (`D0 -> D1 -> D2 -> STOP`), rejecting depth > 2, empty `parent_id`, self-parenting, cycles, and unregistered or dangling parent chains.
+- **Pre-wave scope disjointness (`validate_wave` MCP tool in `locks`, `readOnlyHint: true`; CLI `coordinationhub validate-wave` in `src/wave_cli.rs`):** Checks exact pairwise glob and prefix disjointness across explicit `--agent AGENT=GLOB[,GLOB...]` or `--spec` or active scoped agents, returning overlapping `{agent_a, scope_a, agent_b, scope_b}` pairs (exit 0 disjoint, 1 overlap, 2 error).
+- **Typed `SEAM_DEFECT_SIGNAL` (`seam_defect` MCP tool in `seals`; CLI `coordinationhub seam-defect` in `src/wave_cli.rs` & `src/act_seal.rs`):** Notifies root coordinator(s) with affected peers and suggested `plan_supersede` args; enforces hard per-`seam_id` cap `MAX_SEAM_REOPENS = 1` (`REOPEN_UPSTREAM` exit 0 on first signal, `HALT_ESCALATE` exit 1 on second signal).
+- **Antigravity (AGY) hooks & fallback (`src/hooks.rs`, `src/mcp.rs`):** `hook` recognises AGY payloads (`hookEventName`, `conversationId`, `toolCall`) using the `agy` prefix; MCP group config reads `AGENTS.md` first and falls back to GEMINI.md when absent.
 
-On Windows the binary is `target/release/coordinationhub.exe`; pass that path. CI (`.github/workflows/ci.yml`) runs the tests on Linux, macOS and Windows (x64 and arm64), clippy on all three systems, and the three checks; `.github/workflows/benchmark-gate.yml` runs `bench` on Linux. `RELEASING.md` covers releases.
+## Module Map
 
-## Module map
+- `src/main.rs` & `src/lib.rs`: Entrypoint, crate modules, and `VERSION`.
+- `src/cli.rs`, `src/argparse.rs`, `src/cli_catalog.rs`, `src/cli_cmds.rs`, `src/cli_text.rs`: CLI dispatch, CPython-compatible argparse port, command catalog, argument mapping, and text formatters.
+- `src/engine.rs`, `src/validate.rs`, `src/names.rs`, `src/ready.rs`: `Engine::open`, MCP and CLI dispatch (`assets/tools.json` validation + additive `who`), `MEM_HARNESS_TOOL_PREFIX`, and `ready`.
+- `src/mcp.rs`, `src/groups.rs`, `src/http.rs`, `src/waits.rs`: Stdio MCP server (newline and Content-Length frames, 1,000,000 byte cap), 8 tool groups, HTTP and SSE dashboard server (`assets/dashboard.html`), and threaded blocking waits.
+- `src/hooks.rs`, `src/house.rs`: IDE hook handler (`cc` and `agy`, prompt redaction) and background reaper (stale agents, expired locks, event retention).
+- `src/db.rs`, `src/json.rs`, `src/util.rs`, `src/rand.rs`: In-memory `State`, append-only journal (`coordination.jsonl`), lock (`coordination.lock`), torn-tail recovery, compaction, strict and tolerant JSON, FFI locks and OS randomness.
+- `src/act_identity.rs`: Registration, depth-2 lineage guard, heartbeat and `touch`, deregistration, quiet-agent reaping.
+- `src/act_lock.rs`: Whole-file and line-range locks, batch locks (`best_effort`), scope matching, `validate_wave`, conflicts, change notifications.
+- `src/act_board.rs`: Tasks, subtasks, atomic claims, dependencies, messages, broadcasts, handoffs, hand-backs, work intents, coordinator lease, spawns.
+- `src/act_view.rs`: Status, coordination spec, project scan, agent trees, assessment, `who`, dashboard rows.
+- `src/act_seal.rs`, `src/gate.rs`, `src/wave_cli.rs`, `src/sigillum_core.rs`: Seals, plan state, `seam_defect`, read-only `gate`, `plan`, `seals`, `validate-wave`, `seam-defect`, and frozen Sigillum core.
+- `assets/tools.json`, `assets/dashboard.html`, `assets/monitor_skill.md`: 63 tool schemas (plus engine-added `who` = 64 tools), dashboard HTML, monitor skill.
+- `examples/` & `tests/` & `npm/` & `server.json`: CI checks (`examples/check_zero_deps.rs`, `examples/check_no_todos.rs`, `examples/check_no_legacy.rs`, `examples/bench.rs`), integration suites (`tests/section2.rs`, `tests/doc_paths.rs`, `tests/tool_groups.rs`, `tests/sigillum_copy.rs`, `tests/surface.rs`), npm packages (`npm/pack-check.sh`), MCP Registry entry.
 
-- `src/main.rs`: process entry; hands the arguments to `cli::main`.
-- `src/lib.rs`: the module list and `VERSION` (from `Cargo.toml`).
-- `src/cli.rs`: command dispatch (`serve-mcp`, `serve`, `serve-sse`, `init`, `doctor`, `hook`, and one command per tool). Flags follow the command, as in 0.8.0.
-- `src/argparse.rs`: a port of the CPython 3.12 argparse paths the 0.8.0 parser uses: prefixes, short clusters, `choices`, int and float errors, help wrapped to `COLUMNS`.
-- `src/cli_catalog.rs`: the command line's commands, flags and help, first generated from the 0.8.0 parser. Edit a row only for a deliberate command-line change, with its goldens; rows added by hand since 1.1.0 are marked.
-- `src/cli_cmds.rs`: command-line arguments to tool arguments. `src/cli_text.rs`: the readable output, matching 0.8.0's printers.
-- `src/engine.rs`: `Engine::open` finds the project root and store and loads the coordination spec; `Engine::call` (MCP, with schema checks) and `call_cli` dispatch each tool, plus the additive `who`.
-- `src/validate.rs`: argument checks against `assets/tools.json`, with 0.8.0's error text.
-- `src/names.rs`: the harness's tool prefix (`MEM_HARNESS_TOOL_PREFIX`) and the rule that a hint naming a switched-off tool is left out. `src/ready.rs`: `coordinationhub ready [--json]`.
-- `src/groups.rs`: the MCP tool groups and their switches (see Choosing groups).
-- `src/mcp.rs`: the stdio JSON-RPC server: newline frames or `Content-Length` frames, each at most 1,000,000 bytes.
-- `src/http.rs`: `serve` and `serve-sse`: `POST /call`, `/events`, the dashboard; request checks, the bearer token, limits.
-- `src/waits.rs`: calls that wait run on an engine and thread of their own, so they never hold the server's shared engine.
-- `src/hooks.rs`: `coordinationhub hook`, one process per IDE event: registers the session, locks a file before each write tool and notifies and releases after, gives each subagent its own agent, redacts prompts.
-- `src/house.rs`: server housekeeping (stale agents, expired locks, lapsed claims) and event retention.
-- `src/db.rs`: the store: the in-memory `State`, the journal, its file lock, torn-tail recovery, repair and compaction (next section).
-- `src/json.rs`: the strict JSON parser and the writers. Read anything that comes back from the store with `parse_journal` (journal lines) or `parse_stored` (JSON text kept inside rows), never `parse`.
-- `src/rand.rs`: the operating system's random bytes through FFI, for the HTTP token.
-- `src/util.rs`: clock, local and UTC time stamps, paths, size limits, and the cross-process file lock (`flock`, `LockFileEx`).
-- `src/act_identity.rs`: register, heartbeat (and `touch`, which counts any call that names its agent as a heartbeat), deregister, lineage, reaping quiet agents, the quiet list.
-- `src/act_lock.rs`: locks and regions, lock lists (all or nothing, `best_effort`), conflicts, change notifications.
-- `src/act_board.rs`: tasks, messages, work intents, dependencies, the coordinator lease, spawns, broadcasts, handoffs.
-- `src/act_view.rs`: status, the coordination spec and graph, project scan, agent trees, assessment, `who` claims, dashboard rows.
-- `src/act_seal.rs`: `seals` group (seals, plan, globs, `seam_defect`). `src/gate.rs`: `gate`, `plan`, `seals`. `src/wave_cli.rs`: `validate-wave`, `seam-defect`.
-- `src/sigillum_core.rs`: Sigillum's core, copied verbatim from a release. Never edit it; `tests/sigillum_copy.rs` checks it against `tests/sigillum/`.
-- `assets/tools.json`: the 63 tool schemas and descriptions plus `tools_version`. `assets/dashboard.html`: the self-contained dashboard page. `assets/monitor_skill.md`: the skill `init --monitor-skill` installs.
-- `examples/bench.rs`: the speed gate; it times this binary over MCP stdio against `examples/bench_baseline.txt`. `examples/check_zero_deps.rs`, `examples/check_no_todos.rs` and `examples/check_no_legacy.rs`: the CI checks.
-- `tests/`: integration tests that drive the library or the built binary; `tests/common/` holds the shared helpers. `tests/doc_paths.rs` fails when this file names a path that is not in the tree.
+## How State Is Stored
 
-## How state is stored
-
-- **Where.** `--storage-dir`, else `.coordinationhub/` in the project root (`--project-root`, `COORDINATIONHUB_PROJECT_ROOT`, or the nearest folder with `.git`), else `~/.coordinationhub/`.
-- **The journal.** `coordination.jsonl` is append-only, one JSON record per line: `put` a row, `del` a row, `ids` the id counters. Every call takes the exclusive lock on `coordination.lock` (waiting at most 30 s, `COORDINATIONHUB_LOCK_WAIT_S`, then `store busy`), reads what other engines and processes appended since it last looked, applies its change in memory and appends the rows that differ in one write. Nothing is synced unless `COORDINATIONHUB_FSYNC=1`.
-- **Torn tail.** A last record that cannot be read is moved into `coordination.jsonl.<UTC time>.torn` (an unfinished write) or `.unreadable` (a complete line that is not a record) and cut off, with one notice on stderr, so no append lands on a partial line. A bad record in the middle is an error that names the line. `doctor` reads the journal the same way, under the lock, and changes nothing.
-- **Repair.** A journal 1.2.0 wrote `Infinity` or `NaN` into is read, given finite values and rewritten once. Numbers are kept finite from then on.
-- **Retention.** Hub events, change notifications and claim events older than `COORDINATIONHUB_EVENTS_MAX_AGE_S` (seven days; `0` keeps all) are dropped by server housekeeping and by any call once the journal passes the compaction size. Each agent's last lifecycle event and undelivered lock-lapse warnings stay.
-- **Compaction.** Once the journal is over `COORDINATIONHUB_COMPACT_MIN_BYTES` (1 MiB; `0` turns it off) and holds more than twice as many records as live rows, it is rewritten as one record per row through a synced temporary file and a rename, under the lock. The lock file grows by one byte per compaction, which tells every other engine to reload.
+- **Store root:** `--storage-dir`, else `.coordinationhub/` at project root (`--project-root`, `COORDINATIONHUB_PROJECT_ROOT`, nearest git folder), else home `.coordinationhub/`.
+- **Journal & locks:** `coordination.jsonl` holds `put`, `del`, and `ids` JSON lines. Calls take `coordination.lock` (max 30 s via `COORDINATIONHUB_LOCK_WAIT_S`), read deltas, apply mutations, and append in one write (set `COORDINATIONHUB_FSYNC=1` for fsync).
+- **Recovery & compaction:** Unreadable trailing records move aside to torn or unreadable sidecar files with one stderr notice. Retention drops events older than 7 days (`COORDINATIONHUB_EVENTS_MAX_AGE_S`). Compaction rewrites journals > 1 MiB (`COORDINATIONHUB_COMPACT_MIN_BYTES`) with > 2x dead rows via temp file + rename and grows `coordination.lock` by 1 byte to trigger peer reload.
 
 ## Choosing groups
 
-The 64 MCP tools come in eight groups (`GROUPS` in `src/groups.rs`; `assets/tools.json` has 63 schemas, and `who` is added by the engine). `core` is always on. The agent working on a project picks the rest in the project's `AGENTS.md`: one line per agent tool in the first fenced block whose info string is `agent-tools`. `coordinationhub: tools <groups>` keeps only those groups plus `core`; `coordinationhub: disable <groups>` hides some. Tool names work as well as group names. The server rereads the file on the next request; no restart is needed. `COORDINATIONHUB_TOOLS` and `COORDINATIONHUB_DISABLE` in the client's `env` override the matching line. A mistake in the file is reported in the `initialize` instructions and by `status` (`tool_groups_warning`); it never stops the server. The command line is not affected.
+The 64 MCP tools live in 8 groups (`GROUPS` in `src/groups.rs`; 63 in `assets/tools.json` plus `who`). `core` is always on. Projects pick groups in the first fenced `agent-tools` block of `AGENTS.md` (with GEMINI.md fallback); `COORDINATIONHUB_TOOLS` and `COORDINATIONHUB_DISABLE` override per key. Errors surface in `initialize` and `status` (`tool_groups_warning`) without crashing the server. CLI ignores group switches.
 
-| Group | Tools | For |
+| Group | Tools | Purpose |
 | --- | ---: | --- |
 | `core` | 5 | register, heartbeat, deregister, list agents, status |
 | `locks` | 14 | file locks, coordinator lease, intents, `validate_wave`, `who` |
-| `tasks` | 9 | the task board: dependencies, assignment, waits, failures |
+| `tasks` | 9 | shared task board, dependencies, assignment, waits, failures |
 | `messages` | 13 | messages, broadcasts, handoffs, hand-backs, change notifications |
-| `spawn` | 8 | the sub-agent spawn registry |
-| `agents` | 5 | lineage, agent status, the file-to-agent map |
+| `spawn` | 8 | sub-agent spawn registry |
+| `agents` | 5 | lineage, agent status, file-to-agent map |
 | `diagnostics` | 3 | project scan, coordination spec, assessment |
 | `seals` | 7 | seals, plan state, superseded gate, `seam_defect` |
 
-CoordinationHub owns `locks`, `tasks` and `messages` among the IronAdamant tools: when it runs for several agents, keep them here and switch them off in the others. The examples below go inside a block fenced with three backticks and the info string `agent-tools` (shown here as `text` so this repository's own server is not switched).
-
-Several agents or sessions sharing one checkout:
+Examples below belong in a triple-backtick `agent-tools` block in downstream projects (fenced as `text` here so this repo's own MCP server stays unconfigured for `tests/tool_groups.rs`):
 
 ```text
+# Multi-agent checkout
 coordinationhub: tools locks, tasks, messages
 trammel: disable locks
 chisel: disable locks
-```
 
-One agent working alone (solo): there is nothing to lock or message and no one to hand work to, so keep only the core tools:
-
-```text
+# Solo agent
 coordinationhub: tools core
 ```
 
-`core` still registers the agent and reports `status`. Add a group back when a second agent joins; a call to a hidden tool answers with the line to change.
+## Build, Lint & Test Commands
+
+```bash
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo run --release --example check_zero_deps
+cargo run --release --example check_no_todos
+cargo run --release --example check_no_legacy
+cargo build --release --locked
+```
+
+Before PRs, also check `bash npm/pack-check.sh` and `examples/bench.rs` (Linux CI baseline). Keep `LLM_Development.md` and `CHANGELOG.md` updated for significant code changes.
+
+## Gotchas & Safety Notes
+
+- **Never put an `agent-tools` fence in this `AGENTS.md`:** `tests/tool_groups.rs` asserts `agent_tools_block` is `None` and `## Choosing groups` is present.
+- **Keep `AGENTS.md` under 12 KB and every backticked path valid:** `tests/doc_paths.rs` checks every path-like inline code span against the repo tree.
+- **Never edit `tests/argparse_goldens.rs` casually:** Only update goldens for deliberate, documented CLI changes.
+- **No `README.md` or `AGENTS.md` `include_str!` in `src/`:** Embedded assets are `assets/tools.json`, `assets/dashboard.html`, and `assets/monitor_skill.md`.
