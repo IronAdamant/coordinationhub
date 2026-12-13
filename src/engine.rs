@@ -151,6 +151,7 @@ impl Engine {
             "register_agent" => {
                 let id = need_str(args, "agent_id")?;
                 let parent = opt_str(args, "parent_id");
+                act_identity::check_parent_lineage(state, id, parent)?;
                 let worktree = act_identity::worktree_of(root_ref, opt_str(args, "worktree_root"));
                 let mut value = act_identity::register(
                     state,
@@ -181,7 +182,8 @@ impl Engine {
                             if let Value::Object(pairs) = &mut value {
                                 pairs.push((
                                     "responsibilities".into(),
-                                    json::parse_stored(&encoded).unwrap_or_else(|_| json::arr(vec![])),
+                                    json::parse_stored(&encoded)
+                                        .unwrap_or_else(|_| json::arr(vec![])),
                                 ));
                                 pairs.push(("role".into(), json::s(&agent.role)));
                                 pairs.push(("graph_agent_id".into(), json::s(graph_id)));
@@ -219,7 +221,13 @@ impl Engine {
                 Some(Value::Array(items)) => {
                     let region = (opt_i(args, "region_start"), opt_i(args, "region_end"));
                     let paths = act_lock::path_list("release_lock", items, region, root_ref)?;
-                    act_lock::release_many(state, &paths, need_str(args, "agent_id")?, region, root_ref)
+                    act_lock::release_many(
+                        state,
+                        &paths,
+                        need_str(args, "agent_id")?,
+                        region,
+                        root_ref,
+                    )
                 }
                 _ => act_lock::release(
                     state,
@@ -315,10 +323,7 @@ impl Engine {
                 ("awaited", json::b(false)),
                 ("agent_id", json::s(need_str(args, "agent_id")?)),
                 ("status", json::s("timeout")),
-                (
-                    "timeout_s",
-                    json::f(opt_f(args, "timeout_s", 60.0)),
-                ),
+                ("timeout_s", json::f(opt_f(args, "timeout_s", 60.0))),
             ]),
             "notify_change" => act_lock::notify(
                 state,
@@ -360,8 +365,13 @@ impl Engine {
             "load_coordination_spec" => {
                 let path = opt_str(args, "path");
                 let (value, graph) = act_view::load_spec(state, root_ref, path);
-                let loaded = value.get("loaded").and_then(Value::as_bool).unwrap_or(false);
-                let missing = path.map(|path| !std::path::Path::new(path).is_file()).unwrap_or(false);
+                let loaded = value
+                    .get("loaded")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let missing = path
+                    .map(|path| !std::path::Path::new(path).is_file())
+                    .unwrap_or(false);
                 if !missing {
                     state.record_event(
                         "graph.loaded",
@@ -426,10 +436,16 @@ impl Engine {
                     "assessment.completed",
                     json::obj(vec![
                         ("suite_path", json::opt_str(opt_str(args, "suite_path"))),
-                        ("graph_agent_id", json::opt_str(opt_str(args, "graph_agent_id"))),
+                        (
+                            "graph_agent_id",
+                            json::opt_str(opt_str(args, "graph_agent_id")),
+                        ),
                         (
                             "scores",
-                            value.get("scores").cloned().unwrap_or(Value::Object(vec![])),
+                            value
+                                .get("scores")
+                                .cloned()
+                                .unwrap_or(Value::Object(vec![])),
                         ),
                     ]),
                 );
@@ -552,9 +568,12 @@ impl Engine {
                 opt_str(args, "condition").unwrap_or("task_completed"),
                 opt_i(args, "dep_id"),
             ),
-            "acquire_coordinator_lease" => {
-                act_board::acquire_lease(state, need_str(args, "agent_id")?, opt_value(args, "ttl"), true)
-            }
+            "acquire_coordinator_lease" => act_board::acquire_lease(
+                state,
+                need_str(args, "agent_id")?,
+                opt_value(args, "ttl"),
+                true,
+            ),
             "manage_leases" => self.manage_leases(args)?,
             "spawn_subagent" => act_board::spawn(
                 state,
@@ -619,6 +638,8 @@ impl Engine {
             "plan_set" => act_seal::plan_set(state, args)?,
             "plan_supersede" => act_seal::plan_supersede(state, args)?,
             "plan_get" => act_seal::plan_get(state),
+            "validate_wave" => act_lock::validate_wave(state, args, root_ref)?,
+            "seam_defect" => act_seal::seam_defect(state, args, root_ref)?,
             other => return Err(validate::unknown_tool(&self.schema, other)),
         })
     }
@@ -780,9 +801,12 @@ impl Engine {
         }
         let state = &mut self.store.state;
         Ok(match action {
-            "acquire" => {
-                act_board::acquire_lease(state, need_str(args, "agent_id")?, opt_value(args, "ttl"), true)
-            }
+            "acquire" => act_board::acquire_lease(
+                state,
+                need_str(args, "agent_id")?,
+                opt_value(args, "ttl"),
+                true,
+            ),
             "refresh" => act_board::refresh_lease(state, need_str(args, "agent_id")?),
             "release" => act_board::release_lease_tool(state, need_str(args, "agent_id")?),
             "leader" | "get" => act_board::leader(state),
@@ -811,10 +835,7 @@ impl Engine {
             "cancel" => act_board::finish_handoff(state, id, false),
             "status" => match state.handoffs.iter().find(|row| row.id == id) {
                 Some(row) => act_board::handoff_record(row),
-                None => json::obj(vec![(
-                    "error",
-                    json::s(format!("Handoff {id} not found")),
-                )]),
+                None => json::obj(vec![("error", json::s(format!("Handoff {id} not found")))]),
             },
             "completion" => {
                 let done = state
@@ -960,7 +981,9 @@ impl Engine {
                 acquire_from_args(&mut engine.store.state, args, root.as_deref(), current)
             })??;
             // A superseded area stays refused however long one waits.
-            if result.get("acquired").and_then(Value::as_bool) == Some(true) || result.get("superseded").is_some() {
+            if result.get("acquired").and_then(Value::as_bool) == Some(true)
+                || result.get("superseded").is_some()
+            {
                 return Ok(result);
             }
             if attempt < max_retries {
@@ -1012,12 +1035,7 @@ impl Engine {
         let opened = util::now();
         loop {
             let rows = self.view(|engine| {
-                notification_window(
-                    &engine.store.state,
-                    opened,
-                    exclude.as_deref(),
-                    limit,
-                )
+                notification_window(&engine.store.state, opened, exclude.as_deref(), limit)
             })?;
             if !rows.is_empty() || !self.pause(started, timeout, poll) {
                 let timed_out = rows.is_empty();
@@ -1225,14 +1243,18 @@ impl Engine {
         let timeout = opt_f(args, "timeout_s", 30.0);
         let started = std::time::Instant::now();
         loop {
-            let status = self.view(|engine| act_board::broadcast_status(&engine.store.state, id))?;
+            let status =
+                self.view(|engine| act_board::broadcast_status(&engine.store.state, id))?;
             if status.get("found").and_then(Value::as_bool) != Some(true) {
                 return Ok(json::obj(vec![
                     ("timed_out", json::b(true)),
                     ("reason", json::s("not_found")),
                 ]));
             }
-            let expires = status.get("expires_at").and_then(Value::as_f64).unwrap_or(0.0);
+            let expires = status
+                .get("expires_at")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0);
             let acked = status
                 .get("acknowledged_by")
                 .cloned()
@@ -1254,7 +1276,10 @@ impl Engine {
                     ("acknowledged_by", acked),
                 ]));
             }
-            let count = acked.as_array().map(|items| items.len() as i64).unwrap_or(0);
+            let count = acked
+                .as_array()
+                .map(|items| items.len() as i64)
+                .unwrap_or(0);
             if count >= expected || !self.pause(started, timeout, 0.05) {
                 let pending = status
                     .get("pending_acks")
@@ -1321,6 +1346,7 @@ pub const READ_ONLY_TOOLS: &[&str] = &[
     "seal_check",
     "seal_ls",
     "plan_get",
+    "validate_wave",
 ];
 
 fn read_only(tool: &str, args: &Value) -> bool {
@@ -1364,7 +1390,16 @@ fn acquire_from_args(
             let paths = act_lock::path_list("acquire_lock", items, region, root)?;
             let best_effort = opt_bool(args, "best_effort", false);
             Ok(act_lock::acquire_many(
-                state, &paths, agent_id, lock_type, ttl, force, region, best_effort, root, attempt,
+                state,
+                &paths,
+                agent_id,
+                lock_type,
+                ttl,
+                force,
+                region,
+                best_effort,
+                root,
+                attempt,
             ))
         }
         _ => Ok(act_lock::acquire(
@@ -1386,8 +1421,12 @@ pub fn blocks(tool: &str, args: &Value) -> bool {
     match tool {
         "acquire_lock" => opt_bool(args, "retry", false),
         "get_notifications" => opt_f(args, "timeout_s", 0.0) > 0.0,
-        "wait_for_task" | "wait_for_locks" | "await_agent" | "await_subagent_registration"
-        | "await_subagent_stopped" | "wait_for_broadcast_acks" => true,
+        "wait_for_task"
+        | "wait_for_locks"
+        | "await_agent"
+        | "await_subagent_registration"
+        | "await_subagent_stopped"
+        | "wait_for_broadcast_acks" => true,
         "wait_for_handoff" => opt_str(args, "mode").unwrap_or("completion") == "completion",
         _ => false,
     }

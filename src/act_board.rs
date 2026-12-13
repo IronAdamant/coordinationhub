@@ -103,7 +103,10 @@ pub fn assign_task(state: &mut State, task_id: &str, assigned: &str, force: bool
     let prior = state.tasks[pos].assigned_agent_id.clone();
     // The check and the write happen under the journal lock, so two agents
     // claiming at once cannot both succeed: the second sees the first.
-    if let Some(holder) = prior.as_deref().filter(|holder| *holder != assigned && !force) {
+    if let Some(holder) = prior
+        .as_deref()
+        .filter(|holder| *holder != assigned && !force)
+    {
         let status = state.tasks[pos].status.clone();
         return json::obj(vec![
             ("assigned", json::b(false)),
@@ -358,15 +361,11 @@ pub fn query_tasks(
                     json::s("parent_agent_id is required for query_type='child'"),
                 )]);
             };
-            let tasks: Vec<Value> = ordered(
-                state
-                    .tasks
-                    .iter()
-                    .filter(|task| task.parent_agent_id == id),
-            )
-            .into_iter()
-            .map(task_value)
-            .collect();
+            let tasks: Vec<Value> =
+                ordered(state.tasks.iter().filter(|task| task.parent_agent_id == id))
+                    .into_iter()
+                    .map(task_value)
+                    .collect();
             let count = tasks.len() as i64;
             json::obj(vec![("tasks", json::arr(tasks)), ("count", json::i(count))])
         }
@@ -1158,7 +1157,12 @@ pub fn lease_ttl(ttl: Option<&Value>) -> (f64, Value) {
     }
 }
 
-pub fn acquire_lease(state: &mut State, agent_id: &str, ttl_arg: Option<&Value>, publish: bool) -> Value {
+pub fn acquire_lease(
+    state: &mut State,
+    agent_id: &str,
+    ttl_arg: Option<&Value>,
+    publish: bool,
+) -> Value {
     let (ttl, shown_ttl) = lease_ttl(ttl_arg);
     let now = util::now();
     let expires = now + ttl;
@@ -1340,10 +1344,7 @@ pub fn claim_leadership(state: &mut State, agent_id: &str, ttl: Option<&Value>) 
         ("claimed", json::b(true)),
         ("lease_name", json::s(COORDINATOR)),
         ("holder_id", json::s(agent_id)),
-        (
-            "ttl",
-            got.get("ttl").cloned().unwrap_or(lease_ttl(None).1),
-        ),
+        ("ttl", got.get("ttl").cloned().unwrap_or(lease_ttl(None).1)),
         (
             "expires_at",
             got.get("expires_at").cloned().unwrap_or(json::null()),
@@ -2120,7 +2121,12 @@ pub fn ack_handoff(state: &mut State, handoff_id: i64, agent_id: &str) -> Value 
 /// For the explicit handoff tools: adds an `error` sentence to a refused
 /// reply saying what state the handoff is in and what to do next. The older
 /// `wait_for_handoff` modes keep the 0.8.0 reply without it.
-pub fn explain_handoff(state: &State, handoff_id: i64, agent_id: Option<&str>, reply: Value) -> Value {
+pub fn explain_handoff(
+    state: &State,
+    handoff_id: i64,
+    agent_id: Option<&str>,
+    reply: Value,
+) -> Value {
     let Some(reason) = reply.get("reason").and_then(Value::as_str) else {
         return reply;
     };
@@ -2170,12 +2176,13 @@ pub fn explain_handoff(state: &State, handoff_id: i64, agent_id: Option<&str>, r
 fn handoff_allowed(current: &str, target: &str) -> bool {
     matches!(
         (current, target),
-        ("pending", "partially_acknowledged" | "acknowledged" | "cancelled")
-            | (
-                "partially_acknowledged",
-                "partially_acknowledged" | "acknowledged" | "cancelled"
-            )
-            | ("acknowledged", "completed" | "cancelled")
+        (
+            "pending",
+            "partially_acknowledged" | "acknowledged" | "cancelled"
+        ) | (
+            "partially_acknowledged",
+            "partially_acknowledged" | "acknowledged" | "cancelled"
+        ) | ("acknowledged", "completed" | "cancelled")
     )
 }
 

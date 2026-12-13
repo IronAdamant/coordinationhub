@@ -25,7 +25,10 @@ pub fn extra(
             "get_agent_relations",
             json::obj(vec![
                 ("agent_id", json::s(req(0, "agent_id")?)),
-                ("mode", json::s(flag("mode").unwrap_or_else(|| "lineage".into()))),
+                (
+                    "mode",
+                    json::s(flag("mode").unwrap_or_else(|| "lineage".into())),
+                ),
             ]),
         ),
         "refresh-lock" => (
@@ -34,8 +37,14 @@ pub fn extra(
                 ("document_path", json::s(req(0, "document_path")?)),
                 ("agent_id", json::s(req(1, "agent_id")?)),
                 ("ttl", json::f(num("ttl", 300.0))),
-                ("region_start", json::opt_i(flag("region_start").and_then(|v| v.parse().ok()))),
-                ("region_end", json::opt_i(flag("region_end").and_then(|v| v.parse().ok()))),
+                (
+                    "region_start",
+                    json::opt_i(flag("region_start").and_then(|v| v.parse().ok())),
+                ),
+                (
+                    "region_end",
+                    json::opt_i(flag("region_end").and_then(|v| v.parse().ok())),
+                ),
             ]),
         ),
         "admin-locks" => (
@@ -63,21 +72,30 @@ pub fn extra(
         "acknowledge-broadcast" => (
             "acknowledge_broadcast",
             json::obj(vec![
-                ("broadcast_id", json::i(req(0, "broadcast_id")?.parse().unwrap_or(0))),
+                (
+                    "broadcast_id",
+                    json::i(req(0, "broadcast_id")?.parse().unwrap_or(0)),
+                ),
                 ("agent_id", json::s(req(1, "agent_id")?)),
             ]),
         ),
         "wait-for-broadcast-acks" => (
             "wait_for_broadcast_acks",
             json::obj(vec![
-                ("broadcast_id", json::i(req(0, "broadcast_id")?.parse().unwrap_or(0))),
+                (
+                    "broadcast_id",
+                    json::i(req(0, "broadcast_id")?.parse().unwrap_or(0)),
+                ),
                 ("timeout_s", json::f(num("timeout", 30.0))),
             ]),
         ),
         "acknowledge-handoff" => (
             "wait_for_handoff",
             json::obj(vec![
-                ("handoff_id", json::i(req(0, "handoff_id")?.parse().unwrap_or(0))),
+                (
+                    "handoff_id",
+                    json::i(req(0, "handoff_id")?.parse().unwrap_or(0)),
+                ),
                 ("agent_id", json::s(req(1, "agent_id")?)),
                 ("mode", json::s("ack")),
             ]),
@@ -85,14 +103,20 @@ pub fn extra(
         "complete-handoff" => (
             "wait_for_handoff",
             json::obj(vec![
-                ("handoff_id", json::i(req(0, "handoff_id")?.parse().unwrap_or(0))),
+                (
+                    "handoff_id",
+                    json::i(req(0, "handoff_id")?.parse().unwrap_or(0)),
+                ),
                 ("mode", json::s("complete")),
             ]),
         ),
         "cancel-handoff" => (
             "wait_for_handoff",
             json::obj(vec![
-                ("handoff_id", json::i(req(0, "handoff_id")?.parse().unwrap_or(0))),
+                (
+                    "handoff_id",
+                    json::i(req(0, "handoff_id")?.parse().unwrap_or(0)),
+                ),
                 ("mode", json::s("cancel")),
             ]),
         ),
@@ -107,9 +131,15 @@ pub fn extra(
         "wait-for-handoff" => (
             "wait_for_handoff",
             json::obj(vec![
-                ("handoff_id", json::i(req(0, "handoff_id")?.parse().unwrap_or(0))),
+                (
+                    "handoff_id",
+                    json::i(req(0, "handoff_id")?.parse().unwrap_or(0)),
+                ),
                 ("timeout_s", json::f(num("timeout", 30.0))),
-                ("mode", json::s(flag("mode").unwrap_or_else(|| "completion".into()))),
+                (
+                    "mode",
+                    json::s(flag("mode").unwrap_or_else(|| "completion".into())),
+                ),
                 ("agent_id", json::opt_string(&flag("agent_id"))),
             ]),
         ),
@@ -162,24 +192,24 @@ pub fn extra(
             "scan_project",
             json::obj(vec![
                 ("worktree_root", json::opt_string(&flag("worktree_root"))),
-                (
-                    "extensions",
-                    {
-                        let items = all("extensions");
-                        if items.is_empty() {
-                            json::null()
-                        } else {
-                            json::arr(items.into_iter().map(json::s).collect())
-                        }
-                    },
-                ),
+                ("extensions", {
+                    let items = all("extensions");
+                    if items.is_empty() {
+                        json::null()
+                    } else {
+                        json::arr(items.into_iter().map(json::s).collect())
+                    }
+                }),
             ]),
         ),
         "assess" => (
             "run_assessment",
             json::obj(vec![
                 ("suite_path", json::opt_string(&flag("suite"))),
-                ("format", json::s(flag("format").unwrap_or_else(|| "markdown".into()))),
+                (
+                    "format",
+                    json::s(flag("format").unwrap_or_else(|| "markdown".into())),
+                ),
                 ("graph_agent_id", json::opt_string(&flag("graph_agent_id"))),
             ]),
         ),
@@ -204,21 +234,18 @@ pub fn extra(
             json::obj(vec![
                 ("action", json::s("mark_read")),
                 ("agent_id", json::s(req(0, "agent_id")?)),
-                (
-                    "message_ids",
-                    {
-                        let ids: Vec<Value> = all("message_ids")
-                            .into_iter()
-                            .filter_map(|item| item.parse::<i64>().ok())
-                            .map(json::i)
-                            .collect();
-                        if ids.is_empty() {
-                            json::null()
-                        } else {
-                            json::arr(ids)
-                        }
-                    },
-                ),
+                ("message_ids", {
+                    let ids: Vec<Value> = all("message_ids")
+                        .into_iter()
+                        .filter_map(|item| item.parse::<i64>().ok())
+                        .map(json::i)
+                        .collect();
+                    if ids.is_empty() {
+                        json::null()
+                    } else {
+                        json::arr(ids)
+                    }
+                }),
             ]),
         ),
         "assign-task" => (
@@ -244,8 +271,14 @@ pub fn extra(
             json::obj(vec![
                 ("query_type", json::s(req(0, "query_type")?)),
                 ("task_id", json::opt_string(&flag("task_id"))),
-                ("parent_agent_id", json::opt_string(&flag("parent_agent_id"))),
-                ("assigned_agent_id", json::opt_string(&flag("assigned_agent_id"))),
+                (
+                    "parent_agent_id",
+                    json::opt_string(&flag("parent_agent_id")),
+                ),
+                (
+                    "assigned_agent_id",
+                    json::opt_string(&flag("assigned_agent_id")),
+                ),
                 ("parent_task_id", json::opt_string(&flag("parent_task_id"))),
                 ("root_task_id", json::opt_string(&flag("root_task_id"))),
             ]),
@@ -323,9 +356,18 @@ pub fn extra(
             json::obj(vec![
                 ("mode", json::s("declare")),
                 ("dependent_agent_id", json::s(req(0, "dependent_agent_id")?)),
-                ("depends_on_agent_id", json::s(req(1, "depends_on_agent_id")?)),
-                ("depends_on_task_id", json::opt_string(&flag("depends_on_task_id"))),
-                ("condition", json::s(flag("condition").unwrap_or_else(|| "task_completed".into()))),
+                (
+                    "depends_on_agent_id",
+                    json::s(req(1, "depends_on_agent_id")?),
+                ),
+                (
+                    "depends_on_task_id",
+                    json::opt_string(&flag("depends_on_task_id")),
+                ),
+                (
+                    "condition",
+                    json::s(flag("condition").unwrap_or_else(|| "task_completed".into())),
+                ),
             ]),
         ),
         "manage-dependencies" => (
@@ -346,13 +388,27 @@ pub fn extra(
             "manage_dependencies",
             json::obj(vec![
                 ("mode", json::s("list")),
-                ("dependent_agent_id", json::opt_string(&flag("dependent_agent_id"))),
+                (
+                    "dependent_agent_id",
+                    json::opt_string(&flag("dependent_agent_id")),
+                ),
             ]),
         ),
         "acquire-coordinator-lease" | "claim-leadership" => (
-            if command == "claim-leadership" { "manage_leases" } else { "acquire_coordinator_lease" },
+            if command == "claim-leadership" {
+                "manage_leases"
+            } else {
+                "acquire_coordinator_lease"
+            },
             json::obj(vec![
-                ("action", json::s(if command == "claim-leadership" { "claim" } else { "acquire" })),
+                (
+                    "action",
+                    json::s(if command == "claim-leadership" {
+                        "claim"
+                    } else {
+                        "acquire"
+                    }),
+                ),
                 ("agent_id", json::s(req(0, "agent_id")?)),
                 ("ttl", json::f(num("ttl", 10.0))),
             ]),
@@ -382,7 +438,10 @@ pub fn extra(
                 ("subagent_type", json::s(req(1, "subagent_type")?)),
                 ("description", json::opt_string(&flag("description"))),
                 ("prompt", json::opt_string(&flag("prompt"))),
-                ("source", json::s(flag("source").unwrap_or_else(|| "external".into()))),
+                (
+                    "source",
+                    json::s(flag("source").unwrap_or_else(|| "external".into())),
+                ),
             ]),
         ),
         "report-subagent-spawned" => (
@@ -391,15 +450,24 @@ pub fn extra(
                 ("parent_agent_id", json::s(req(0, "parent_agent_id")?)),
                 ("child_agent_id", json::s(req(1, "child_agent_id")?)),
                 ("subagent_type", json::opt_string(&flag("subagent_type"))),
-                ("source", json::s(flag("source").unwrap_or_else(|| "external".into()))),
-                ("caller_agent_id", json::opt_string(&flag("caller_agent_id"))),
+                (
+                    "source",
+                    json::s(flag("source").unwrap_or_else(|| "external".into())),
+                ),
+                (
+                    "caller_agent_id",
+                    json::opt_string(&flag("caller_agent_id")),
+                ),
             ]),
         ),
         "list-pending-spawns" => (
             "get_pending_spawns",
             json::obj(vec![
                 ("parent_agent_id", json::s(req(0, "parent_agent_id")?)),
-                ("include_consumed", json::b(has("all") || has("include_consumed"))),
+                (
+                    "include_consumed",
+                    json::b(has("all") || has("include_consumed")),
+                ),
             ]),
         ),
         "request-subagent-deregistration" => (

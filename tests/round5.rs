@@ -31,16 +31,25 @@ fn cli_lease_ttl_is_a_float() {
 fn mcp_lease_ttl_keeps_the_callers_number() {
     let hub = Hub::new("mcpttl");
     let replies = hub.mcp(&[
-        ("register_agent", json::obj(vec![("agent_id", json::s("marimba"))])),
+        (
+            "register_agent",
+            json::obj(vec![("agent_id", json::s("marimba"))]),
+        ),
         (
             "acquire_coordinator_lease",
             json::obj(vec![("agent_id", json::s("marimba")), ("ttl", json::i(40))]),
         ),
         (
             "manage_leases",
-            json::obj(vec![("action", json::s("release")), ("agent_id", json::s("marimba"))]),
+            json::obj(vec![
+                ("action", json::s("release")),
+                ("agent_id", json::s("marimba")),
+            ]),
         ),
-        ("acquire_coordinator_lease", json::obj(vec![("agent_id", json::s("marimba"))])),
+        (
+            "acquire_coordinator_lease",
+            json::obj(vec![("agent_id", json::s("marimba"))]),
+        ),
     ]);
     assert!(tool_text(&replies[1]).0.contains("\"ttl\":40,"));
     assert!(tool_text(&replies[3]).0.contains("\"ttl\":10.0,"));
@@ -61,13 +70,36 @@ fn negative_limit_returns_every_row() {
     let hub = Hub::new("neglimit");
     conflicts_setup(&hub);
     let conflicts = hub.json(&["get-conflicts", "--limit", "-1"]);
-    assert_eq!(conflicts.get("conflicts").and_then(Value::as_array).map(|a| a.len()), Some(3));
+    assert_eq!(
+        conflicts
+            .get("conflicts")
+            .and_then(Value::as_array)
+            .map(|a| a.len()),
+        Some(3)
+    );
     let none = hub.json(&["get-conflicts", "--limit", "0"]);
-    assert_eq!(none.get("conflicts").and_then(Value::as_array).map(|a| a.len()), Some(0));
+    assert_eq!(
+        none.get("conflicts")
+            .and_then(Value::as_array)
+            .map(|a| a.len()),
+        Some(0)
+    );
     let hot = hub.json(&["contention-hotspots", "--limit", "-1"]);
-    assert_eq!(hot.get("hotspots").and_then(Value::as_array).map(|a| a.len()), Some(2));
+    assert_eq!(
+        hot.get("hotspots")
+            .and_then(Value::as_array)
+            .map(|a| a.len()),
+        Some(2)
+    );
     let notes = hub.json(&["get-notifications", "--limit=-2"]);
-    assert!(notes.get("notifications").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0) >= 2);
+    assert!(
+        notes
+            .get("notifications")
+            .and_then(Value::as_array)
+            .map(|a| a.len())
+            .unwrap_or(0)
+            >= 2
+    );
 }
 
 #[test]
@@ -78,8 +110,17 @@ fn negative_or_tiny_wait_timeout_times_out_at_once() {
     for timeout in ["-1", "0", "0.05"] {
         let started = std::time::Instant::now();
         let got = hub.json(&["wait-for-notifications", "oud", "--timeout", timeout]);
-        assert_eq!(got.get("timed_out"), Some(&Value::Bool(true)), "timeout {timeout}");
-        assert_eq!(got.get("notifications").and_then(Value::as_array).map(|a| a.len()), Some(0));
+        assert_eq!(
+            got.get("timed_out"),
+            Some(&Value::Bool(true)),
+            "timeout {timeout}"
+        );
+        assert_eq!(
+            got.get("notifications")
+                .and_then(Value::as_array)
+                .map(|a| a.len()),
+            Some(0)
+        );
         assert!(started.elapsed().as_secs_f64() < 2.0);
     }
 }
@@ -101,7 +142,14 @@ fn handoff_messages_carry_handoff_type() {
     let hub = Hub::new("handoff");
     hub.run(&["register", "oud"]);
     hub.run(&["register", "lyra"]);
-    hub.run(&["broadcast", "oud", "--handoff-targets", "lyra", "--document-path", "sheet/coda.md"]);
+    hub.run(&[
+        "broadcast",
+        "oud",
+        "--handoff-targets",
+        "lyra",
+        "--document-path",
+        "sheet/coda.md",
+    ]);
     let messages = hub.json(&["get-messages", "lyra"]);
     let payload = messages
         .get("messages")
@@ -110,8 +158,14 @@ fn handoff_messages_carry_handoff_type() {
         .and_then(|item| item.get("payload"))
         .cloned()
         .unwrap();
-    assert_eq!(payload.get("handoff_type").and_then(Value::as_str), Some("scope_transfer"));
-    assert_eq!(payload.get("document_path").and_then(Value::as_str), Some("sheet/coda.md"));
+    assert_eq!(
+        payload.get("handoff_type").and_then(Value::as_str),
+        Some("scope_transfer")
+    );
+    assert_eq!(
+        payload.get("document_path").and_then(Value::as_str),
+        Some("sheet/coda.md")
+    );
 }
 
 #[test]
@@ -122,7 +176,10 @@ fn refused_lease_and_claim_show_holder_and_expiry() {
     hub.run(&["acquire-coordinator-lease", "oud", "--ttl", "50"]);
     let out = hub.run(&["acquire-coordinator-lease", "lyra", "--ttl", "5"]);
     let got = lines(&out.stdout);
-    assert_eq!(got[0], "Lease acquisition failed \u{2014} leadership held by another agent");
+    assert_eq!(
+        got[0],
+        "Lease acquisition failed \u{2014} leadership held by another agent"
+    );
     assert_eq!(got[1], "  Current holder: oud");
     assert!(got[2].starts_with("  Expires at: "), "{}", out.stdout);
     let claim = hub.run(&["claim-leadership", "lyra"]);
@@ -150,18 +207,38 @@ fn readable_mode_reports_what_happened() {
     let waited = hub.run(&["wait-for-task", "PIECE-1", "--timeout", "0.3"]);
     assert_eq!(waited.stdout, "Task completed: PIECE-1\n");
     hub.run(&["create-task", "PIECE-2", "oud", "oil keys"]);
-    hub.run(&["update-task-status", "PIECE-2", "failed", "--error", "sticky key"]);
+    hub.run(&[
+        "update-task-status",
+        "PIECE-2",
+        "failed",
+        "--error",
+        "sticky key",
+    ]);
     let failed = hub.run(&["wait-for-task", "PIECE-2", "--timeout", "0.3"]);
     assert_eq!(failed.stdout, "Task failed: PIECE-2\n");
     let history = hub.run(&["task-failure-history", "PIECE-2"]);
     let got = lines(&history.stdout);
     assert_eq!(got[0], "Failure history for PIECE-2 (1 entries):");
-    assert!(got[1].starts_with("  attempt 1 at ") && got[1].ends_with(": sticky key"), "{}", got[1]);
+    assert!(
+        got[1].starts_with("  attempt 1 at ") && got[1].ends_with(": sticky key"),
+        "{}",
+        got[1]
+    );
     let scan = hub.run(&["scan-project"]);
     assert_eq!(lines(&scan.stdout)[0], "Scanned 2 file(s)");
     hub.run(&["spawn-subagent", "oud", "copyist"]);
-    let reported = hub.run(&["report-subagent-spawned", "oud", "oud/copy-1", "--subagent-type", "copyist"]);
-    assert!(reported.stdout.contains("  Description: (none)\n"), "{}", reported.stdout);
+    let reported = hub.run(&[
+        "report-subagent-spawned",
+        "oud",
+        "oud/copy-1",
+        "--subagent-type",
+        "copyist",
+    ]);
+    assert!(
+        reported.stdout.contains("  Description: (none)\n"),
+        "{}",
+        reported.stdout
+    );
 }
 
 #[test]
@@ -171,19 +248,33 @@ fn six_former_crash_commands_print_their_rows() {
     let conflicts = hub.run(&["get-conflicts"]);
     assert_eq!(conflicts.code, 0);
     assert_eq!(lines(&conflicts.stdout)[0], "Conflicts (3):");
-    assert!(conflicts.stdout.contains("  sheet/a.md: lyra denied; held by oud\n"));
+    assert!(conflicts
+        .stdout
+        .contains("  sheet/a.md: lyra denied; held by oud\n"));
     hub.run(&["create-task", "PIECE-1", "oud", "tune strings"]);
     hub.run(&["create-subtask", "PIECE-1.a", "PIECE-1", "oud", "string a"]);
     let available = hub.run(&["get-available-tasks"]);
     assert_eq!(available.code, 0);
-    assert!(available.stdout.contains("  PIECE-1 \u{2014} tune strings\n"), "{}", available.stdout);
+    assert!(
+        available
+            .stdout
+            .contains("  PIECE-1 \u{2014} tune strings\n"),
+        "{}",
+        available.stdout
+    );
     let all = hub.run(&["query-tasks", "all"]);
     assert_eq!(all.code, 0);
-    assert!(all.stdout.contains("  [pending] PIECE-1 \u{2014} (unassigned)\n    tune strings\n"));
+    assert!(all
+        .stdout
+        .contains("  [pending] PIECE-1 \u{2014} (unassigned)\n    tune strings\n"));
     let single = hub.run(&["query-tasks", "task", "--task-id", "PIECE-1"]);
     assert_eq!(lines(&single.stdout)[0], "Tasks (1):");
     let tree = hub.run(&["query-tasks", "tree", "--root-task-id", "PIECE-1"]);
-    assert!(tree.stdout.contains("    [pending] PIECE-1.a"), "{}", tree.stdout);
+    assert!(
+        tree.stdout.contains("    [pending] PIECE-1.a"),
+        "{}",
+        tree.stdout
+    );
     hub.run(&["acquire-coordinator-lease", "oud", "--ttl", "30"]);
     let leader = hub.run(&["get-leader"]);
     assert_eq!(leader.code, 0);
@@ -204,11 +295,21 @@ fn duplicate_task_id_is_a_clear_error() {
     hub.run(&["create-task", "PIECE-9", "oud", "first"]);
     let prose = hub.run(&["create-task", "PIECE-9", "oud", "second"]);
     assert_eq!(prose.code, 1);
-    assert!(prose.stderr.starts_with("Error: task PIECE-9 already exists; "), "{}", prose.stderr);
+    assert!(
+        prose
+            .stderr
+            .starts_with("Error: task PIECE-9 already exists; "),
+        "{}",
+        prose.stderr
+    );
     let as_json = hub.run(&["create-task", "PIECE-9", "oud", "third", "--json"]);
     assert_eq!(as_json.code, 1);
     let parsed = json::parse(&as_json.stdout).unwrap();
-    assert!(parsed.get("error").and_then(Value::as_str).unwrap().starts_with("task PIECE-9 already exists"));
+    assert!(parsed
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap()
+        .starts_with("task PIECE-9 already exists"));
     let replies = hub.mcp(&[(
         "create_task",
         json::obj(vec![
@@ -219,14 +320,20 @@ fn duplicate_task_id_is_a_clear_error() {
     )]);
     let (text, is_error) = tool_text(&replies[0]);
     assert!(is_error);
-    assert!(text.starts_with("Error: task PIECE-9 already exists; "), "{text}");
+    assert!(
+        text.starts_with("Error: task PIECE-9 already exists; "),
+        "{text}"
+    );
 }
 
 #[test]
 fn mcp_unknown_tool_and_integral_priority() {
     let hub = Hub::new("mcperr");
     let replies = hub.mcp(&[
-        ("register_agent", json::obj(vec![("agent_id", json::s("oud"))])),
+        (
+            "register_agent",
+            json::obj(vec![("agent_id", json::s("oud"))]),
+        ),
         ("no_such_tool_q", json::obj(vec![])),
         (
             "create_task",
@@ -249,7 +356,10 @@ fn mcp_unknown_tool_and_integral_priority() {
     ]);
     let (text, is_error) = tool_text(&replies[1]);
     assert!(is_error);
-    assert!(text.starts_with("Error: Unknown tool: 'no_such_tool_q'. "), "{text}");
+    assert!(
+        text.starts_with("Error: Unknown tool: 'no_such_tool_q'. "),
+        "{text}"
+    );
     let (text, is_error) = tool_text(&replies[2]);
     assert!(!is_error, "{text}");
     assert!(text.contains("\"priority\":3"));
@@ -264,11 +374,19 @@ fn caller_worktree_root_is_stored_as_given() {
     let replies = hub.mcp(&[
         (
             "register_agent",
-            json::obj(vec![("agent_id", json::s("oud")), ("worktree_root", json::s("rel-tree"))]),
+            json::obj(vec![
+                ("agent_id", json::s("oud")),
+                ("worktree_root", json::s("rel-tree")),
+            ]),
         ),
-        ("list_agents", json::obj(vec![("active_only", json::b(false))])),
+        (
+            "list_agents",
+            json::obj(vec![("active_only", json::b(false))]),
+        ),
     ]);
-    assert!(tool_text(&replies[1]).0.contains("\"worktree_root\":\"rel-tree\""));
+    assert!(tool_text(&replies[1])
+        .0
+        .contains("\"worktree_root\":\"rel-tree\""));
 }
 
 #[test]
@@ -278,7 +396,10 @@ fn help_lists_every_flag_with_its_description() {
     let squash = |text: &str| text.split_whitespace().collect::<String>();
     for command in coordinationhub::cli_catalog::COMMANDS {
         let prog = format!("coordinationhub {}", command.name);
-        let help = squash(&coordinationhub::argparse::format_command_help(&prog, command.args));
+        let help = squash(&coordinationhub::argparse::format_command_help(
+            &prog,
+            command.args,
+        ));
         for arg in command.args {
             for flag in arg.flags {
                 assert!(help.contains(flag), "{} --help lacks {flag}", command.name);
@@ -289,16 +410,28 @@ fn help_lists_every_flag_with_its_description() {
                 } else {
                     format!("{{{}}}", arg.choices.join(","))
                 };
-                assert!(help.contains(&shown), "{} --help lacks {shown}", command.name);
+                assert!(
+                    help.contains(&shown),
+                    "{} --help lacks {shown}",
+                    command.name
+                );
             }
             if let Some(text) = arg.help {
-                assert!(help.contains(&squash(text)), "{} --help lacks: {text}", command.name);
+                assert!(
+                    help.contains(&squash(text)),
+                    "{} --help lacks: {text}",
+                    command.name
+                );
             }
         }
     }
     let top = squash(&coordinationhub::argparse::format_top_help());
     for command in coordinationhub::cli_catalog::COMMANDS {
-        assert!(top.contains(&squash(command.help)), "top --help lacks {}", command.name);
+        assert!(
+            top.contains(&squash(command.help)),
+            "top --help lacks {}",
+            command.name
+        );
     }
 }
 
@@ -325,7 +458,10 @@ fn paths_inside_the_project_stay_relative_before_the_file_exists() {
     );
     assert_eq!(norm, "sub/new.rs");
     let root = coordinationhub::util::path_str(&hub.project);
-    assert!(!root.starts_with(r"\\?\") && !root.starts_with("//?/"), "{root}");
+    assert!(
+        !root.starts_with(r"\\?\") && !root.starts_with("//?/"),
+        "{root}"
+    );
 }
 
 #[test]
@@ -333,7 +469,10 @@ fn paths_inside_the_project_stay_relative_before_the_file_exists() {
 #[allow(clippy::excessive_precision)]
 fn python_number_text() {
     use coordinationhub::argparse::{py_float, py_float_repr, py_int};
-    assert_eq!(py_float_repr(6.151199340820312e-05), "6.151199340820312e-05");
+    assert_eq!(
+        py_float_repr(6.151199340820312e-05),
+        "6.151199340820312e-05"
+    );
     assert_eq!(py_float_repr(29.0), "29.0");
     assert_eq!(py_float_repr(1e16), "1e+16");
     assert_eq!(py_float_repr(1234567890123456.0), "1234567890123456.0");
@@ -345,5 +484,8 @@ fn python_number_text() {
     assert_eq!(py_float(".5"), Some(0.5));
     assert_eq!(py_float("-Infinity"), Some(f64::NEG_INFINITY));
     assert_eq!(py_float("ten"), None);
-    assert_eq!(json::dumps(&json::f(6.151199340820312e-05)), "6.151199340820312e-05");
+    assert_eq!(
+        json::dumps(&json::f(6.151199340820312e-05)),
+        "6.151199340820312e-05"
+    );
 }

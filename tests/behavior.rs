@@ -499,8 +499,14 @@ fn wait_for_task_sleeps_until_the_task_finishes() {
         ]),
     )
     .unwrap();
-    assert_eq!(result.get("timed_out").and_then(Value::as_bool), Some(false));
-    let waited = result.get("waited_s").and_then(Value::as_f64).unwrap_or(0.0);
+    assert_eq!(
+        result.get("timed_out").and_then(Value::as_bool),
+        Some(false)
+    );
+    let waited = result
+        .get("waited_s")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
     assert!(waited > 0.05, "{waited}");
     assert!(started.elapsed() >= Duration::from_millis(150));
 }
@@ -508,10 +514,9 @@ fn wait_for_task_sleeps_until_the_task_finishes() {
 #[test]
 fn hook_session_start_registers_an_agent() {
     let (mut engine, _dir) = engine("hook");
-    let event = json::parse(
-        r#"{"hook_event_name":"SessionStart","session_id":"sess-1","cwd":"."}"#,
-    )
-    .unwrap();
+    let event =
+        json::parse(r#"{"hook_event_name":"SessionStart","session_id":"sess-1","cwd":"."}"#)
+            .unwrap();
     assert!(coordinationhub::hooks::handle(&mut engine, &event).is_none());
     let listed = call(
         &mut engine,

@@ -21,13 +21,19 @@ fn engine(name: &str) -> Engine {
 }
 
 fn call(engine: &mut Engine, tool: &str, args: Value) -> Value {
-    engine.call(tool, &args).unwrap_or_else(|err| json::obj(vec![("error", json::s(err))]))
+    engine
+        .call(tool, &args)
+        .unwrap_or_else(|err| json::obj(vec![("error", json::s(err))]))
 }
 
 #[test]
 fn old_notifications_time_out() {
     let mut engine = engine("wait");
-    call(&mut engine, "register_agent", json::obj(vec![("agent_id", json::s("cedar"))]));
+    call(
+        &mut engine,
+        "register_agent",
+        json::obj(vec![("agent_id", json::s("cedar"))]),
+    );
     call(
         &mut engine,
         "notify_change",
@@ -58,7 +64,11 @@ fn old_notifications_time_out() {
 #[test]
 fn unknown_graph_filter_scores_zero() {
     let mut engine = engine("score");
-    call(&mut engine, "register_agent", json::obj(vec![("agent_id", json::s("pine"))]));
+    call(
+        &mut engine,
+        "register_agent",
+        json::obj(vec![("agent_id", json::s("pine"))]),
+    );
     let scored = call(
         &mut engine,
         "run_assessment",
@@ -67,7 +77,10 @@ fn unknown_graph_filter_scores_zero() {
             ("graph_agent_id", json::s("role-pine")),
         ]),
     );
-    assert_eq!(scored.get("overall_score").and_then(Value::as_f64), Some(0.0));
+    assert_eq!(
+        scored.get("overall_score").and_then(Value::as_f64),
+        Some(0.0)
+    );
     let traces = scored.get("traces").and_then(Value::as_object).unwrap();
     assert!(traces.is_empty());
 }
@@ -75,14 +88,15 @@ fn unknown_graph_filter_scores_zero() {
 #[test]
 fn lease_ttl_is_a_whole_number() {
     let mut engine = engine("lease");
-    call(&mut engine, "register_agent", json::obj(vec![("agent_id", json::s("warden"))]));
+    call(
+        &mut engine,
+        "register_agent",
+        json::obj(vec![("agent_id", json::s("warden"))]),
+    );
     let lease = call(
         &mut engine,
         "acquire_coordinator_lease",
-        json::obj(vec![
-            ("agent_id", json::s("warden")),
-            ("ttl", json::i(2)),
-        ]),
+        json::obj(vec![("agent_id", json::s("warden")), ("ttl", json::i(2))]),
     );
     assert!(matches!(lease.get("ttl"), Some(Value::Int(2))));
 }
@@ -100,7 +114,10 @@ fn redaction_respects_word_boundaries_and_short_tlds() {
         "get_agent_status",
         json::obj(vec![("agent_id", json::s("hub.cc.pine0001"))]),
     );
-    let task = status.get("current_task").and_then(Value::as_str).unwrap_or("");
+    let task = status
+        .get("current_task")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     assert!(task.contains("prebearer"), "{task}");
     assert!(task.contains("box@z.q"), "{task}");
     assert!(task.contains("[REDACTED_API_KEY]-"), "{task}");
@@ -110,7 +127,10 @@ fn redaction_respects_word_boundaries_and_short_tlds() {
 #[test]
 fn command_help_lists_that_commands_flags() {
     let bin = env!("CARGO_BIN_EXE_coordinationhub");
-    let output = Command::new(bin).args(["release-lock", "--help"]).output().unwrap();
+    let output = Command::new(bin)
+        .args(["release-lock", "--help"])
+        .output()
+        .unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("release-lock"), "{text}");
     assert!(text.contains("--region-start"), "{text}");

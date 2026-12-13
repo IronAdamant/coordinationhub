@@ -15,7 +15,10 @@ fn copy_is_a_released_sigillum_core() {
         .lines()
         .filter(|l| !l.starts_with('#'))
         .any(|l| l.split_whitespace().nth(1) == Some(stamp.as_str()));
-    assert!(listed, "src/sigillum_core.rs is not a released copy: {stamp}");
+    assert!(
+        listed,
+        "src/sigillum_core.rs is not a released copy: {stamp}"
+    );
 }
 
 fn unhex(text: &str) -> Vec<u8> {
@@ -41,11 +44,21 @@ fn conformance_vectors() {
         };
         if let Some(err) = field(c, "error") {
             assert_eq!(err, "not-utf8", "{name}");
-            assert!(matches!(canonicalise(&input, scheme), Err(CanonError::NotUtf8 { .. })), "{name}");
+            assert!(
+                matches!(
+                    canonicalise(&input, scheme),
+                    Err(CanonError::NotUtf8 { .. })
+                ),
+                "{name}"
+            );
             continue;
         }
         if let Some(canonical) = field(c, "canonical") {
-            assert_eq!(canonicalise(&input, scheme).unwrap(), canonical.as_bytes(), "{name}");
+            assert_eq!(
+                canonicalise(&input, scheme).unwrap(),
+                canonical.as_bytes(),
+                "{name}"
+            );
         }
         let want = field(c, "stamp").unwrap();
         let stamp = Stamp::parse(&want).unwrap();
@@ -57,6 +70,12 @@ fn conformance_vectors() {
 
 #[test]
 fn plain_sha256_matches_nist() {
-    assert_eq!(hex(&digest(b"abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    assert_eq!(hex(&digest(b"")), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    assert_eq!(
+        hex(&digest(b"abc")),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(
+        hex(&digest(b"")),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
 }

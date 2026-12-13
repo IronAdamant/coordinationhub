@@ -1,5 +1,13 @@
 # LLM_Development.md — CoordinationHub
 
+## 2026-12-13 — 1.7.0: Section 2 wave safety, gate scope, depth cap, `--project-root` anchoring
+
+- `util::normalize_path` now joins relative paths onto `soft_resolve(project_root)` when `project_root` is provided instead of resolving against process CWD, fixing relative lock/scope mismatches across working directories.
+- `act_lock::scope_violation` is now `pub`, supports glob patterns (`*`, `?`, `**`) via `act_seal::glob_covers` alongside directory prefixes, and is enforced directly inside `gate::decide` (`src/gate.rs`) so `PreToolUse` hooks block out-of-scope edits even without prior `acquire_lock`.
+- `act_identity::check_parent_lineage` enforces `MAX_COORDINATOR_DEPTH = 2` (`D0 -> D1 -> D2 -> STOP`) and strict acyclicity on `register_agent` (rejecting depth > 2, re-parenting that pushes active descendants > 2, self-parenting, cycles, and unregistered/dangling chains).
+- `act_lock::validate_wave` (MCP tool in `locks` with `readOnlyHint: true`, plus read-only CLI `coordinationhub validate-wave`) checks pairwise glob disjointness via exact product-automaton DP over segment and path globs.
+- `act_seal::seam_defect` (MCP tool in `seals`, plus CLI `coordinationhub seam-defect`) emits Contract 8 `SEAM_DEFECT_SIGNAL` messages to root coordinator(s) with affected peers and suggested `plan_supersede` parameters, persisting `seam.defect` events (preserved by `house::needed_events`) and enforcing `reopen_count <= 1` (`HALT_ESCALATE` on 2nd signal).
+
 ## 2026-12-06 — 1.6.1: npm and the MCP Registry
 
 - Modelled on Sigillum's `npm/` and release jobs. One launcher file (`npm/coordinationhub/bin/coordinationhub.js`) since there is one binary; the release archives' folder is stripped into `npm/coordinationhub-<id>/`. GitHub assets keep `macos`, npm packages use `darwin` (Node's platform id).

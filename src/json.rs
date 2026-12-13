@@ -386,9 +386,7 @@ impl<'a> Parser<'a> {
             if duplicate && !self.last_key_wins {
                 let mut shown = String::new();
                 write_string(&mut shown, &key, true);
-                return Err(self.fail(&format!(
-                    "duplicate object key {shown}; send each key once"
-                )));
+                return Err(self.fail(&format!("duplicate object key {shown}; send each key once")));
             }
             self.skip();
             if self.bytes.get(self.index) != Some(&b':') {
@@ -520,9 +518,9 @@ impl<'a> Parser<'a> {
         let int_start = self.index;
         let int_len = self.digits();
         if int_len == 0 {
-            return Err(self.fail(
-                "a number needs a digit before any '.' or exponent (write 0.5, not .5)",
-            ));
+            return Err(
+                self.fail("a number needs a digit before any '.' or exponent (write 0.5, not .5)")
+            );
         }
         if int_len > 1 && self.bytes[int_start] == b'0' {
             self.index = int_start;
@@ -839,9 +837,17 @@ mod tests {
 
     #[test]
     fn numbers_that_are_not_finite_are_refused() {
-        assert!(err("1e400").contains("too large for a 64-bit float"), "{}", err("1e400"));
+        assert!(
+            err("1e400").contains("too large for a 64-bit float"),
+            "{}",
+            err("1e400")
+        );
         assert!(err("-1e400").contains("too large"));
-        assert!(err("{\"ttl\": 1e999}").contains("(at byte 8)"), "{}", err("{\"ttl\": 1e999}"));
+        assert!(
+            err("{\"ttl\": 1e999}").contains("(at byte 8)"),
+            "{}",
+            err("{\"ttl\": 1e999}")
+        );
         for word in ["NaN", "Infinity", "-Infinity"] {
             assert!(err(word).contains("is not a JSON number"), "{}", err(word));
         }
@@ -855,8 +861,15 @@ mod tests {
         for n in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let value = obj(vec![("expires_at", f(n)), ("list", arr(vec![f(n)]))]);
             for text in [dumps(&value), dumps_tight(&value), dumps_pretty(&value)] {
-                assert!(!text.contains("NaN") && !text.contains("Infinity"), "{text}");
-                assert_eq!(parse(&text).unwrap().get("expires_at"), Some(&Value::Null), "{text}");
+                assert!(
+                    !text.contains("NaN") && !text.contains("Infinity"),
+                    "{text}"
+                );
+                assert_eq!(
+                    parse(&text).unwrap().get("expires_at"),
+                    Some(&Value::Null),
+                    "{text}"
+                );
             }
         }
         assert_eq!(finite(f64::INFINITY), MAX_NUMBER);
@@ -867,10 +880,18 @@ mod tests {
 
     #[test]
     fn the_journal_reader_accepts_what_1_2_0_wrote() {
-        let (value, repaired) = parse_journal("{\"lock_ttl\": Infinity, \"a\": -Infinity, \"b\": NaN, \"c\": 1e400}").unwrap();
+        let (value, repaired) =
+            parse_journal("{\"lock_ttl\": Infinity, \"a\": -Infinity, \"b\": NaN, \"c\": 1e400}")
+                .unwrap();
         assert!(repaired);
-        assert_eq!(value.get("lock_ttl").and_then(Value::as_f64), Some(f64::INFINITY));
-        assert_eq!(value.get("a").and_then(Value::as_f64), Some(f64::NEG_INFINITY));
+        assert_eq!(
+            value.get("lock_ttl").and_then(Value::as_f64),
+            Some(f64::INFINITY)
+        );
+        assert_eq!(
+            value.get("a").and_then(Value::as_f64),
+            Some(f64::NEG_INFINITY)
+        );
         assert!(value.get("b").and_then(Value::as_f64).unwrap().is_nan());
         assert_eq!(value.get("c").and_then(Value::as_f64), Some(f64::INFINITY));
         let (_, repaired) = parse_journal("{\"lock_ttl\": 300.0}").unwrap();
@@ -883,10 +904,17 @@ mod tests {
     #[test]
     fn stored_text_is_read_tolerantly() {
         // What 1.2.0 stored for a payload with a repeated key: both pairs.
-        assert_eq!(parse_stored("{\"k\": 1, \"k\": 2}").unwrap(), obj(vec![("k", i(2))]));
+        assert_eq!(
+            parse_stored("{\"k\": 1, \"k\": 2}").unwrap(),
+            obj(vec![("k", i(2))])
+        );
         assert_eq!(
             parse_stored("{\"a\": 1, \"k\": 1, \"b\": 2, \"k\": {\"k\": 3, \"k\": 4}}").unwrap(),
-            obj(vec![("a", i(1)), ("k", obj(vec![("k", i(4))])), ("b", i(2))])
+            obj(vec![
+                ("a", i(1)),
+                ("k", obj(vec![("k", i(4))])),
+                ("b", i(2))
+            ])
         );
         // Deeper than a request may be, up to the stored limit.
         let deep = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
@@ -894,14 +922,24 @@ mod tests {
         assert!(parse_stored(&deep(300)).is_ok());
         assert!(parse_stored(&deep(STORED_MAX_DEPTH)).is_ok());
         let message = parse_stored(&deep(STORED_MAX_DEPTH + 1)).unwrap_err();
-        assert!(message.contains("nested deeper than 320 levels"), "{message}");
+        assert!(
+            message.contains("nested deeper than 320 levels"),
+            "{message}"
+        );
         assert!(parse_stored(&deep(100_000)).is_err());
         // Numbers that are not finite are read and can be found.
         let value = parse_stored("{\"a\": [1, {\"b\": Infinity}]}").unwrap();
         assert!(has_non_finite(&value));
-        assert!(!has_non_finite(&parse_stored("{\"a\": [1, {\"b\": 2.5}]}").unwrap()));
-        assert!(stored_document("{\"a\": NaN}").unwrap_err().contains("not finite"));
-        assert_eq!(stored_document("{\"a\": 1}").unwrap(), obj(vec![("a", i(1))]));
+        assert!(!has_non_finite(
+            &parse_stored("{\"a\": [1, {\"b\": 2.5}]}").unwrap()
+        ));
+        assert!(stored_document("{\"a\": NaN}")
+            .unwrap_err()
+            .contains("not finite"));
+        assert_eq!(
+            stored_document("{\"a\": 1}").unwrap(),
+            obj(vec![("a", i(1))])
+        );
         // The grammar itself is not relaxed.
         assert!(parse_stored("{\"a\": 01}").is_err());
         assert!(parse_stored("{\"a\": 1} x").is_err());
@@ -913,9 +951,17 @@ mod tests {
     /// runs on, the main thread on Windows).
     #[test]
     fn the_deepest_stored_value_fits_a_small_stack() {
-        let text = format!("{}1{}", "{\"k\":[".repeat(STORED_MAX_DEPTH / 2), "]}".repeat(STORED_MAX_DEPTH / 2));
+        let text = format!(
+            "{}1{}",
+            "{\"k\":[".repeat(STORED_MAX_DEPTH / 2),
+            "]}".repeat(STORED_MAX_DEPTH / 2)
+        );
         let worker = std::thread::Builder::new()
-            .stack_size(if cfg!(debug_assertions) { 1024 * 1024 } else { 256 * 1024 })
+            .stack_size(if cfg!(debug_assertions) {
+                1024 * 1024
+            } else {
+                256 * 1024
+            })
             .spawn(move || {
                 let value = parse_stored(&text).unwrap();
                 assert!(!has_non_finite(&value));
@@ -937,7 +983,10 @@ mod tests {
         let deep = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
         assert!(parse(&deep(MAX_DEPTH)).is_ok());
         let message = err(&deep(MAX_DEPTH + 1));
-        assert!(message.contains("nested deeper than 128 levels"), "{message}");
+        assert!(
+            message.contains("nested deeper than 128 levels"),
+            "{message}"
+        );
         // 100,000 levels used to overflow the stack; now it is one error.
         let huge = format!("{}1{}", "{\"a\":".repeat(100_000), "}".repeat(100_000));
         assert!(err(&huge).contains("nested deeper than 128 levels"));
@@ -980,7 +1029,10 @@ mod tests {
         for code in 0_u8..0x20 {
             let raw = format!("\"a{}b\"", code as char);
             let message = err(&raw);
-            assert!(message.contains(&format!("raw control character 0x{code:02x}")), "{message}");
+            assert!(
+                message.contains(&format!("raw control character 0x{code:02x}")),
+                "{message}"
+            );
         }
         assert_eq!(parse("\"a\\n\\t\\u0001b\"").unwrap(), s("a\n\t\u{0001}b"));
         assert_eq!(parse("\"\\ud83d\\ude00\"").unwrap(), s("\u{1f600}"));
@@ -1002,7 +1054,10 @@ mod tests {
         assert!(err("{} {}").contains("trailing data"));
         assert!(err("1 2").contains("trailing data"));
         assert!(err("{}x").contains("trailing data"));
-        assert!(err("null\u{000c}").contains("trailing data"), "form feed is not JSON whitespace");
+        assert!(
+            err("null\u{000c}").contains("trailing data"),
+            "form feed is not JSON whitespace"
+        );
         assert!(err("").contains("unexpected end of JSON"));
         assert!(err("   ").contains("unexpected end of JSON"));
         assert_eq!(parse(" \t\r\n{} \t\r\n").unwrap(), obj(vec![]));
@@ -1016,7 +1071,10 @@ mod tests {
         let message = err("{\"a\":1,\"a\":2}");
         assert!(message.contains("duplicate object key \"a\""), "{message}");
         let message = err("{\"x\":{\"agent_id\":\"a\",\"ttl\":1,\"agent_id\":\"b\"}}");
-        assert!(message.contains("duplicate object key \"agent_id\""), "{message}");
+        assert!(
+            message.contains("duplicate object key \"agent_id\""),
+            "{message}"
+        );
         // The same key in two different objects is fine.
         assert!(parse("[{\"a\":1},{\"a\":2}]").is_ok());
         // A wide object switches to a set and still finds the repeat.
@@ -1024,7 +1082,10 @@ mod tests {
         assert!(parse(&format!("{{{}}}", wide.join(","))).is_ok());
         wide.push("\"k150\":0".into());
         let message = err(&format!("{{{}}}", wide.join(",")));
-        assert!(message.contains("duplicate object key \"k150\""), "{message}");
+        assert!(
+            message.contains("duplicate object key \"k150\""),
+            "{message}"
+        );
     }
 
     #[test]

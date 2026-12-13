@@ -443,8 +443,8 @@ impl Store {
     pub fn open(dir: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let path = dir.join("coordination.jsonl");
-        let lock =
-            FileLock::exclusive(&dir.join("coordination.lock")).map_err(|e| busy(&dir.join("coordination.lock"), e))?;
+        let lock = FileLock::exclusive(&dir.join("coordination.lock"))
+            .map_err(|e| busy(&dir.join("coordination.lock"), e))?;
         let loaded = load_journal(&path)?;
         let epoch = lock.size();
         drop(lock);
@@ -566,7 +566,12 @@ impl Store {
         file.read_to_end(&mut buf).map_err(|e| e.to_string())?;
         drop(file);
         let mut progress = Progress::default();
-        let source = Source { path: &self.path, base: self.offset, lines_before: self.lines, mend: true };
+        let source = Source {
+            path: &self.path,
+            base: self.offset,
+            lines_before: self.lines,
+            mend: true,
+        };
         let result = read_records(&source, &buf, &mut self.state, &mut progress);
         // Keep what was read before a bad line, so it is not applied twice.
         self.offset += progress.bytes;
@@ -622,7 +627,8 @@ impl Store {
                 batch.push_str(line);
                 batch.push('\n');
             }
-            file.write_all(batch.as_bytes()).map_err(|e| e.to_string())?;
+            file.write_all(batch.as_bytes())
+                .map_err(|e| e.to_string())?;
             if fsync_enabled() {
                 file.sync_data().map_err(|e| e.to_string())?;
             }
@@ -638,7 +644,9 @@ impl Store {
             }
         }
         if due {
-            let step = compact_min_bytes().map(|min| (min / 4).max(1)).unwrap_or(u64::MAX);
+            let step = compact_min_bytes()
+                .map(|min| (min / 4).max(1))
+                .unwrap_or(u64::MAX);
             self.maintain_at = self.offset.saturating_add(step);
         }
         Ok(())
@@ -695,14 +703,17 @@ impl Store {
         // whole state, and the digests end up matching it again.
         self.digests = Digests::default();
         let lines = self.changed_lines();
-        let mut text = String::with_capacity(lines.iter().map(|line| line.len() + 1).sum::<usize>() + 96);
+        let mut text =
+            String::with_capacity(lines.iter().map(|line| line.len() + 1).sum::<usize>() + 96);
         text.push_str(&generation_line(&generation));
         text.push('\n');
         for line in &lines {
             text.push_str(line);
             text.push('\n');
         }
-        let temp = self.path.with_file_name(format!("coordination.jsonl.compact-{}", std::process::id()));
+        let temp = self
+            .path
+            .with_file_name(format!("coordination.jsonl.compact-{}", std::process::id()));
         let lock = self.lock.as_mut();
         let written = (|| -> std::io::Result<()> {
             let mut file = std::fs::File::create(&temp)?;
@@ -1455,7 +1466,10 @@ fn generation_of(head: &[u8]) -> String {
     let Some(rest) = head.strip_prefix(GENERATION_PREFIX.as_bytes()) else {
         return String::new();
     };
-    let end = rest.iter().position(|byte| *byte == b'"').unwrap_or(rest.len());
+    let end = rest
+        .iter()
+        .position(|byte| *byte == b'"')
+        .unwrap_or(rest.len());
     String::from_utf8_lossy(&rest[..end]).into_owned()
 }
 
@@ -1468,7 +1482,10 @@ fn new_generation() -> String {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let tail = crate::rand::hex(8).unwrap_or_else(|_| {
-        format!("{:016x}", COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst))
+        format!(
+            "{:016x}",
+            COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        )
     });
     format!("{nanos:x}-{:x}-{tail}", std::process::id())
 }
@@ -1490,7 +1507,10 @@ fn fsync_enabled() -> bool {
     static FLAG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *FLAG.get_or_init(|| {
         let flag = std::env::var("COORDINATIONHUB_FSYNC").unwrap_or_default();
-        matches!(flag.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+        matches!(
+            flag.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
     })
 }
 
@@ -1532,11 +1552,22 @@ fn load_journal(path: &Path) -> Result<Loaded, String> {
             .append(true)
             .open(path)
             .map_err(|e| e.to_string())?;
-        return Ok(Loaded { state, offset: 0, generation: String::new(), lines: 0, repaired: false });
+        return Ok(Loaded {
+            state,
+            offset: 0,
+            generation: String::new(),
+            lines: 0,
+            repaired: false,
+        });
     }
     let buf = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let generation = generation_of(&buf[..buf.len().min(GENERATION_HEAD)]);
-    let source = Source { path, base: 0, lines_before: 0, mend: true };
+    let source = Source {
+        path,
+        base: 0,
+        lines_before: 0,
+        mend: true,
+    };
     read_records(&source, &buf, &mut state, &mut progress)?;
     Ok(Loaded {
         state,
@@ -1583,7 +1614,12 @@ enum Tail {
 /// Either way the file ends on a line boundary afterwards, so no append
 /// lands on a partial line. A bad record with records after it is an error
 /// naming the line; nothing is changed.
-fn read_records(source: &Source, buf: &[u8], state: &mut State, progress: &mut Progress) -> Result<(), String> {
+fn read_records(
+    source: &Source,
+    buf: &[u8],
+    state: &mut State,
+    progress: &mut Progress,
+) -> Result<(), String> {
     let path = source.path;
     let mut pos = 0;
     while pos < buf.len() {
@@ -1662,7 +1698,12 @@ fn append_line_feed(path: &Path) -> Result<(), String> {
         .append(true)
         .open(path)
         .and_then(|mut file| file.write_all(b"\n"))
-        .map_err(|err| format!("cannot end the last record of {} with a line feed: {err}", path.display()))
+        .map_err(|err| {
+            format!(
+                "cannot end the last record of {} with a line feed: {err}",
+                path.display()
+            )
+        })
 }
 
 /// Saves `rest` (the journal's bytes from `keep` on) in a dated file
@@ -1727,7 +1768,9 @@ fn kept_files(dir: &Path, ending: &str) -> Vec<PathBuf> {
                 .filter(|path| {
                     path.file_name()
                         .and_then(|name| name.to_str())
-                        .map(|name| name.starts_with("coordination.jsonl.") && name.ends_with(ending))
+                        .map(|name| {
+                            name.starts_with("coordination.jsonl.") && name.ends_with(ending)
+                        })
                         .unwrap_or(false)
                 })
                 .collect()
@@ -1755,7 +1798,10 @@ pub fn torn_report(dir: &Path) -> String {
     let names = |files: &[PathBuf]| -> String {
         files
             .iter()
-            .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+            .filter_map(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })
             .collect::<Vec<_>>()
             .join(", ")
     };
@@ -1800,19 +1846,40 @@ pub fn check_journal(dir: &Path) -> JournalCheck {
     let lock_path = dir.join("coordination.lock");
     let _lock = match FileLock::exclusive(&lock_path) {
         Ok(lock) => lock,
-        Err(err) => return JournalCheck { ok: false, message: busy(&lock_path, err) },
+        Err(err) => {
+            return JournalCheck {
+                ok: false,
+                message: busy(&lock_path, err),
+            }
+        }
     };
     let buf = match std::fs::read(&path) {
         Ok(buf) => buf,
-        Err(err) => return JournalCheck { ok: false, message: format!("journal unreadable: {err}") },
+        Err(err) => {
+            return JournalCheck {
+                ok: false,
+                message: format!("journal unreadable: {err}"),
+            }
+        }
     };
-    let source = Source { path: &path, base: 0, lines_before: 0, mend: false };
+    let source = Source {
+        path: &path,
+        base: 0,
+        lines_before: 0,
+        mend: false,
+    };
     let mut progress = Progress::default();
     if let Err(err) = read_records(&source, &buf, &mut State::default(), &mut progress) {
-        return JournalCheck { ok: false, message: err };
+        return JournalCheck {
+            ok: false,
+            message: err,
+        };
     }
     if progress.repaired_lines == 0 && progress.tail.is_none() {
-        return JournalCheck { ok: true, message: "journal parses; schema is current".into() };
+        return JournalCheck {
+            ok: true,
+            message: "journal parses; schema is current".into(),
+        };
     }
     let mut notes = vec![format!("journal opens ({} records)", progress.lines)];
     if progress.repaired_lines > 0 {
@@ -1831,7 +1898,10 @@ pub fn check_journal(dir: &Path) -> JournalCheck {
         Some(Tail::NoLineFeed) => notes.push("the last record has no line feed: the next command adds it".into()),
         None => {}
     }
-    JournalCheck { ok: true, message: notes.join("; ") }
+    JournalCheck {
+        ok: true,
+        message: notes.join("; "),
+    }
 }
 
 /// `20261115T093000Z` for an epoch time: a file-name-safe UTC stamp.
@@ -2050,9 +2120,9 @@ fn apply_line(state: &mut State, value: &Value) -> Result<(), String> {
                 if id == "*" {
                     state.lineage.clear();
                 } else {
-                    state.lineage.retain(|row| {
-                        format!("{}\u{1f}{}", row.parent_id, row.child_id) != id
-                    });
+                    state
+                        .lineage
+                        .retain(|row| format!("{}\u{1f}{}", row.parent_id, row.child_id) != id);
                 }
             }
             "descendants" => {
@@ -2442,7 +2512,11 @@ fn opt_str(value: &Value, key: &str) -> Option<String> {
 /// A stored number, read back finite: a row 1.2.0 wrote with `Infinity`
 /// (a lock TTL of `1e400`, say) becomes the largest number 1.3.0 accepts.
 fn num_f(value: &Value, key: &str) -> f64 {
-    value.get(key).and_then(Value::as_f64).map(json::finite).unwrap_or(0.0)
+    value
+        .get(key)
+        .and_then(Value::as_f64)
+        .map(json::finite)
+        .unwrap_or(0.0)
 }
 fn num_i(value: &Value, key: &str) -> i64 {
     value.get(key).and_then(Value::as_i64).unwrap_or(0)
@@ -2627,7 +2701,13 @@ fn decode_seal(v: &Value) -> Result<Seal, String> {
     let list = |key: &str| -> Vec<String> {
         v.get(key)
             .and_then(Value::as_array)
-            .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default()
     };
     Ok(Seal {
@@ -2776,7 +2856,10 @@ mod tests {
     fn the_generation_is_read_from_the_first_line_only() {
         let line = generation_line("1a-2b-3c");
         assert_eq!(generation_of(line.as_bytes()), "1a-2b-3c");
-        assert_eq!(generation_of(format!("{line}\n{{\"t\":\"ids\"}}").as_bytes()), "1a-2b-3c");
+        assert_eq!(
+            generation_of(format!("{line}\n{{\"t\":\"ids\"}}").as_bytes()),
+            "1a-2b-3c"
+        );
         assert_eq!(generation_of(b"{\"t\":\"put\",\"table\":\"agents\"}"), "");
         assert_eq!(generation_of(b""), "");
         // The line is a record every version reads: a `del` on a table
@@ -2805,12 +2888,16 @@ mod tests {
             worktree_root: None,
         };
         let text = json::dumps(&encode_lock(&lock));
-        assert!(!text.contains("Infinity") && !text.contains("NaN"), "{text}");
+        assert!(
+            !text.contains("Infinity") && !text.contains("NaN"),
+            "{text}"
+        );
         let back = decode_lock(&json::parse(&text).unwrap()).unwrap();
         assert_eq!(back.lock_ttl, json::MAX_NUMBER);
         assert_eq!(back.locked_at, 0.0);
         // And what 1.2.0 wrote reads back finite.
-        let (old, repaired) = json::parse_journal(&text.replace("1000000000000000.0", "Infinity")).unwrap();
+        let (old, repaired) =
+            json::parse_journal(&text.replace("1000000000000000.0", "Infinity")).unwrap();
         assert!(repaired);
         assert_eq!(decode_lock(&old).unwrap().lock_ttl, json::MAX_NUMBER);
     }

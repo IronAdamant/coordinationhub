@@ -13,6 +13,11 @@ pub const HEARTBEAT_INTERVAL: i64 = 30;
 /// The longest agent ID `register_agent` accepts, in characters.
 pub const MAX_AGENT_ID_CHARS: usize = 256;
 
+/// Hard coordinator lineage depth cap: `D0 -> D1 -> D2 -> STOP`.
+/// Root agents sit at depth 0, direct children at depth 1, grandchildren at
+/// depth 2; any deeper delegation is rejected.
+pub const MAX_COORDINATOR_DEPTH: usize = 2;
+
 /// Agent IDs end up in other agents' context (lock-denied messages, trees,
 /// lists), so `register_agent` refuses one that is longer than
 /// `MAX_AGENT_ID_CHARS` or holds a control character or line break. Any
@@ -47,6 +52,106 @@ pub fn check_agent_ids(args: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Enforces `max_coordinator_depth: 2` (`D0 -> D1 -> D2 -> STOP`) and strict
+/// acyclicity on `register_agent` whenever `parent_id` is supplied:
+/// - empty `parent_id`, self-parenting, cycles, and unregistered/dangling
+///   ancestors are rejected cleanly;
+/// - any resulting depth > `MAX_COORDINATOR_DEPTH` (including pushing active
+///   descendants of a re-parented agent deeper than 2) is rejected cleanly.
+pub fn check_parent_lineage(
+    state: &State,
+    agent_id: &str,
+    parent_id: Option<&str>,
+) -> Result<(), String> {
+    let Some(parent) = parent_id else {
+        return Ok(());
+    };
+    if parent.is_empty() {
+        return Err(
+            "register_agent: parent_id is empty; omit parent_id for a root agent (depth 0)".into(),
+        );
+    }
+    if parent == agent_id {
+        return Err(format!(
+            "register_agent: agent {agent_id:?} cannot be its own parent (self-parenting cycle); omit parent_id for a root agent or name a registered ancestor at depth < {MAX_COORDINATOR_DEPTH}"
+        ));
+    }
+    let mut depth: usize = 1;
+    let mut seen: HashSet<&str> = HashSet::from([agent_id]);
+    let mut cursor = parent;
+    loop {
+        if !seen.insert(cursor) {
+            if cursor == agent_id {
+                return Err(format!(
+                    "register_agent: setting parent_id {parent:?} on {agent_id:?} would create a lineage cycle; lineage must be acyclic (D0 -> D1 -> D2 -> STOP)"
+                ));
+            }
+            return Err(format!(
+                "register_agent: parent chain from {parent:?} contains a cycle at {cursor:?}; lineage must be acyclic (D0 -> D1 -> D2 -> STOP)"
+            ));
+        }
+        let Some(row) = state.agent(cursor) else {
+            if cursor == parent {
+                return Err(format!(
+                    "register_agent: parent_id {parent:?} is not registered; register {parent:?} first or omit parent_id for a root agent"
+                ));
+            }
+            return Err(format!(
+                "register_agent: parent chain from {parent:?} references unregistered ancestor {cursor:?}; register ancestors before spawning children"
+            ));
+        };
+        match row.parent_id.as_deref() {
+            None => break,
+            Some(next) => {
+                depth += 1;
+                cursor = next;
+            }
+        }
+    }
+    let below = active_subtree_height(state, agent_id);
+    if depth + below > MAX_COORDINATOR_DEPTH {
+        if below == 0 {
+            return Err(format!(
+                "register_agent: max_coordinator_depth is {MAX_COORDINATOR_DEPTH} (D0 -> D1 -> D2 -> STOP); registering {agent_id:?} under {parent:?} would reach depth {depth}. Spawn from a shallower coordinator instead"
+            ));
+        }
+        return Err(format!(
+            "register_agent: max_coordinator_depth is {MAX_COORDINATOR_DEPTH} (D0 -> D1 -> D2 -> STOP); re-parenting {agent_id:?} under {parent:?} (depth {depth}) would push active descendants to depth {}",
+            depth + below
+        ));
+    }
+    Ok(())
+}
+
+/// Maximum distance from `root_id` to any active descendant currently linked
+/// beneath it. Used to prevent re-parenting an existing coordinator from
+/// pushing its live children past `MAX_COORDINATOR_DEPTH`.
+fn active_subtree_height(state: &State, root_id: &str) -> usize {
+    let mut seen: HashSet<&str> = HashSet::from([root_id]);
+    let mut frontier: Vec<&str> = vec![root_id];
+    let mut height = 0_usize;
+    while !frontier.is_empty() && height <= MAX_COORDINATOR_DEPTH + 4 {
+        let mut next: Vec<&str> = Vec::new();
+        for agent in &state.agents {
+            if agent.status != "active" {
+                continue;
+            }
+            let Some(parent) = agent.parent_id.as_deref() else {
+                continue;
+            };
+            if frontier.contains(&parent) && seen.insert(agent.agent_id.as_str()) {
+                next.push(agent.agent_id.as_str());
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        height += 1;
+        frontier = next;
+    }
+    height
 }
 
 // One parameter per `register_agent` argument plus the engine's context values.
@@ -219,11 +324,15 @@ fn restart_fields(state: &State, agent_id: &str, now: f64) -> Vec<(&'static str,
         .filter(|row| row.to_agent_id == agent_id && row.read_at.is_none())
         .count() as i64;
     if unread > 0 {
-        let shown = crate::act_board::get_messages(state, agent_id, true, REGISTER_MESSAGES, None, None);
+        let shown =
+            crate::act_board::get_messages(state, agent_id, true, REGISTER_MESSAGES, None, None);
         bundle.push(("unread_messages", json::i(unread)));
         bundle.push((
             "messages",
-            shown.get("messages").cloned().unwrap_or_else(|| json::arr(vec![])),
+            shown
+                .get("messages")
+                .cloned()
+                .unwrap_or_else(|| json::arr(vec![])),
         ));
     }
     bundle
@@ -528,6 +637,7 @@ pub const CALLER_TOOLS: &[&str] = &[
     "seal_put",
     "plan_set",
     "plan_supersede",
+    "seam_defect",
     "who",
 ];
 
@@ -537,10 +647,15 @@ pub fn caller_of<'a>(tool: &str, args: &'a Value) -> Option<&'a str> {
     if !CALLER_TOOLS.contains(&tool) {
         return None;
     }
-    ["agent_id", "from_agent_id", "caller_agent_id"]
-        .iter()
-        .find_map(|key| args.get(key).and_then(Value::as_str))
-        .filter(|id| !id.is_empty())
+    [
+        "agent_id",
+        "from_agent_id",
+        "caller_agent_id",
+        "reporter_agent",
+    ]
+    .iter()
+    .find_map(|key| args.get(key).and_then(Value::as_str))
+    .filter(|id| !id.is_empty())
 }
 
 /// Count a call as a heartbeat: an agent that is known and active has its

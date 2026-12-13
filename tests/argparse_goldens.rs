@@ -733,7 +733,7 @@ options:
         args: r#"--version"#,
         columns: None,
         rc: 0,
-        stdout: r#"coordinationhub 1.6.1
+        stdout: r#"coordinationhub 1.7.0
 "#,
         stderr: r#""#,
     },
@@ -741,7 +741,7 @@ options:
         args: r#"-V"#,
         columns: None,
         rc: 0,
-        stdout: r#"coordinationhub 1.6.1
+        stdout: r#"coordinationhub 1.7.0
 "#,
         stderr: r#""#,
     },
@@ -749,7 +749,7 @@ options:
         args: r#"--vers"#,
         columns: None,
         rc: 0,
-        stdout: r#"coordinationhub 1.6.1
+        stdout: r#"coordinationhub 1.7.0
 "#,
         stderr: r#""#,
     },
@@ -757,7 +757,7 @@ options:
         args: r#"-V status"#,
         columns: None,
         rc: 0,
-        stdout: r#"coordinationhub 1.6.1
+        stdout: r#"coordinationhub 1.7.0
 "#,
         stderr: r#""#,
     },
@@ -832,10 +832,18 @@ fn argparse_errors_and_help_match_the_recorded_goldens() {
                 case.args, out.stdout
             ));
         }
-        if (out.code, stdout.as_str(), out.stderr.as_str()) != (case.rc, want.as_str(), case.stderr) {
+        if (out.code, stdout.as_str(), out.stderr.as_str()) != (case.rc, want.as_str(), case.stderr)
+        {
             failures.push(format!(
                 "{} (COLUMNS {:?}): rc {} want {}\nstdout:\n{}\nwant:\n{}\nstderr:\n{}\nwant:\n{}",
-                case.args, case.columns, out.code, case.rc, out.stdout, case.stdout, out.stderr, case.stderr
+                case.args,
+                case.columns,
+                out.code,
+                case.rc,
+                out.stdout,
+                case.stdout,
+                out.stderr,
+                case.stderr
             ));
         }
     }

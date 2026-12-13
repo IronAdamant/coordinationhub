@@ -48,7 +48,12 @@ impl Waits {
             if current >= MAX_RUNNING {
                 return false;
             }
-            match self.running.compare_exchange(current, current + 1, Ordering::SeqCst, Ordering::SeqCst) {
+            match self.running.compare_exchange(
+                current,
+                current + 1,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            ) {
                 Ok(_) => return true,
                 Err(seen) => current = seen,
             }
@@ -69,11 +74,20 @@ impl Waits {
         result
     }
 
-    fn run_inner(&self, tool: &str, args: &Value, cancel: Arc<AtomicBool>) -> Result<Value, String> {
+    fn run_inner(
+        &self,
+        tool: &str,
+        args: &Value,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Value, String> {
         let reused = self.spare.lock().ok().and_then(|mut spare| spare.pop());
         let mut engine = match reused {
             Some(engine) => engine,
-            None => Engine::open(self.storage.as_deref(), self.project.as_deref(), &self.namespace)?,
+            None => Engine::open(
+                self.storage.as_deref(),
+                self.project.as_deref(),
+                &self.namespace,
+            )?,
         };
         engine.cancel = Some(cancel);
         let result = engine.call(tool, args);

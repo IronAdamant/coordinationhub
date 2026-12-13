@@ -15,7 +15,13 @@ pub const DISABLE_VAR: &str = "COORDINATIONHUB_DISABLE";
 pub const GROUPS: &[(&str, &[&str])] = &[
     (
         "core",
-        &["register_agent", "heartbeat", "deregister_agent", "list_agents", "status"],
+        &[
+            "register_agent",
+            "heartbeat",
+            "deregister_agent",
+            "list_agents",
+            "status",
+        ],
     ),
     (
         "locks",
@@ -32,6 +38,7 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "manage_work_intents",
             "acquire_coordinator_lease",
             "manage_leases",
+            "validate_wave",
             "who",
         ],
     ),
@@ -90,10 +97,21 @@ pub const GROUPS: &[(&str, &[&str])] = &[
             "get_file_agent_map",
         ],
     ),
-    ("diagnostics", &["scan_project", "load_coordination_spec", "run_assessment"]),
+    (
+        "diagnostics",
+        &["scan_project", "load_coordination_spec", "run_assessment"],
+    ),
     (
         "seals",
-        &["seal_put", "seal_check", "seal_ls", "plan_set", "plan_supersede", "plan_get"],
+        &[
+            "seal_put",
+            "seal_check",
+            "seal_ls",
+            "plan_set",
+            "plan_supersede",
+            "plan_get",
+            "seam_defect",
+        ],
     ),
 ];
 
@@ -199,11 +217,18 @@ impl Problem {
 }
 
 fn all_tools() -> Vec<&'static str> {
-    GROUPS.iter().flat_map(|(_, tools)| tools.iter().copied()).collect()
+    GROUPS
+        .iter()
+        .flat_map(|(_, tools)| tools.iter().copied())
+        .collect()
 }
 
 fn group_names() -> String {
-    GROUPS.iter().map(|(group, _)| *group).collect::<Vec<_>>().join(", ")
+    GROUPS
+        .iter()
+        .map(|(group, _)| *group)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Check names for an allowlist (`all` accepted) or a disable list (no core).
@@ -338,7 +363,11 @@ fn fence_open(line: &str) -> Option<(char, usize, &str)> {
     if fence_char == '`' && info.contains('`') {
         return None;
     }
-    Some((fence_char, len, info.split_whitespace().next().unwrap_or("")))
+    Some((
+        fence_char,
+        len,
+        info.split_whitespace().next().unwrap_or(""),
+    ))
 }
 
 fn fence_close(line: &str, fence_char: char, fence_len: usize) -> bool {
@@ -353,7 +382,11 @@ fn fence_close(line: &str, fence_char: char, fence_len: usize) -> bool {
 impl Surface {
     /// Every tool on: what the server does with no switch set.
     pub fn all() -> Surface {
-        Surface { hidden: Vec::new(), configured: false, warnings: Vec::new() }
+        Surface {
+            hidden: Vec::new(),
+            configured: false,
+            warnings: Vec::new(),
+        }
     }
 
     /// Environment switches only (no AGENTS.md).
@@ -382,9 +415,15 @@ impl Surface {
             if !names.iter().any(|name| name == "all") {
                 for tool in &tools_all {
                     let group = group_of(tool).unwrap_or("core");
-                    let listed = group == "core" || names.iter().any(|name| name == group || name == tool);
+                    let listed =
+                        group == "core" || names.iter().any(|name| name == group || name == tool);
                     if !listed {
-                        hidden.push(Hidden { tool, allowlist: true, source: tools_from, word: group.to_string() });
+                        hidden.push(Hidden {
+                            tool,
+                            allowlist: true,
+                            source: tools_from,
+                            word: group.to_string(),
+                        });
                     }
                 }
             }
@@ -395,12 +434,24 @@ impl Surface {
                     continue;
                 }
                 let group = group_of(tool).unwrap_or("core");
-                if let Some(name) = names.iter().find(|name| name.as_str() == group || name.as_str() == *tool) {
-                    hidden.push(Hidden { tool, allowlist: false, source: disable_from, word: name.clone() });
+                if let Some(name) = names
+                    .iter()
+                    .find(|name| name.as_str() == group || name.as_str() == *tool)
+                {
+                    hidden.push(Hidden {
+                        tool,
+                        allowlist: false,
+                        source: disable_from,
+                        word: name.clone(),
+                    });
                 }
             }
         }
-        Surface { hidden, configured, warnings: file.warnings }
+        Surface {
+            hidden,
+            configured,
+            warnings: file.warnings,
+        }
     }
 
     /// Whether any switch (environment or AGENTS.md) is in effect.
@@ -419,7 +470,10 @@ impl Surface {
 
     /// The exposed tool names, in group order.
     pub fn exposed_names(&self) -> Vec<&'static str> {
-        all_tools().into_iter().filter(|tool| self.allows(tool)).collect()
+        all_tools()
+            .into_iter()
+            .filter(|tool| self.allows(tool))
+            .collect()
     }
 
     /// The error for calling a hidden tool, or `None` when it is exposed.

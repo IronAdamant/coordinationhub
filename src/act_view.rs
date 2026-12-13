@@ -334,15 +334,22 @@ pub fn validate_graph(data: &Value) -> Value {
                 };
                 let keys: Vec<&str> = pairs.iter().map(|(k, _)| k.as_str()).collect();
                 let need = ["from", "to", "condition"];
-                let mut missing: Vec<&str> = need.iter().copied().filter(|k| !keys.contains(k)).collect();
+                let mut missing: Vec<&str> =
+                    need.iter().copied().filter(|k| !keys.contains(k)).collect();
                 missing.sort();
                 if !missing.is_empty() {
                     errors.push(format!(
                         "handoffs[{index}]: missing required fields: {}",
-                        json::py_repr(&json::string_list(&missing.iter().map(|s| (*s).to_string()).collect::<Vec<_>>()))
+                        json::py_repr(&json::string_list(
+                            &missing.iter().map(|s| (*s).to_string()).collect::<Vec<_>>()
+                        ))
                     ));
                 }
-                let mut unknown: Vec<String> = keys.iter().filter(|k| !need.contains(*k)).map(|s| (*s).to_string()).collect();
+                let mut unknown: Vec<String> = keys
+                    .iter()
+                    .filter(|k| !need.contains(*k))
+                    .map(|s| (*s).to_string())
+                    .collect();
                 unknown.sort();
                 if !unknown.is_empty() {
                     errors.push(format!(
@@ -459,7 +466,9 @@ pub fn scan(
     };
     // 0.8.0's list was for a Python project; `.rs` is added so a Rust
     // project's sources are found (callers can pass `extensions`).
-    let default_exts = [".py", ".rs", ".md", ".json", ".yaml", ".yml", ".txt", ".toml"];
+    let default_exts = [
+        ".py", ".rs", ".md", ".json", ".yaml", ".yml", ".txt", ".toml",
+    ];
     let exts: Vec<String> = extensions
         .map(|items| items.to_vec())
         .unwrap_or_else(|| default_exts.iter().map(|s| (*s).to_string()).collect());
@@ -569,7 +578,10 @@ fn walk_files(dir: &Path, skip: &[&str], exts: &[String], depth: i64, out: &mut 
         let path = entry.path();
         // A symlinked directory is not followed: it can lead outside the
         // project or back into it.
-        let link = entry.file_type().map(|kind| kind.is_symlink()).unwrap_or(false);
+        let link = entry
+            .file_type()
+            .map(|kind| kind.is_symlink())
+            .unwrap_or(false);
         if path.is_dir() {
             if !link {
                 walk_files(&path, skip, exts, depth + 1, out);
@@ -610,7 +622,10 @@ pub fn agent_status(state: &State, agent_id: &str) -> Value {
         .iter()
         .filter(|lock| lock.locked_by == agent_id)
         .collect();
-    let locks: Vec<Value> = held.iter().map(|lock| json::s(&lock.document_path)).collect();
+    let locks: Vec<Value> = held
+        .iter()
+        .map(|lock| json::s(&lock.document_path))
+        .collect();
     // The same locks with their details; `active_locks` keeps 0.8.0's shape.
     let details: Vec<Value> = held
         .iter()
@@ -938,11 +953,7 @@ pub fn implicit_graph(state: &State) -> Graph {
         id: "orchestrator".into(),
         role: "project manager".into(),
         model: String::new(),
-        responsibilities: vec![
-            "coordinate".into(),
-            "orchestrate".into(),
-            "monitor".into(),
-        ],
+        responsibilities: vec!["coordinate".into(), "orchestrate".into(), "monitor".into()],
     }];
     let mut handoffs = Vec::new();
     let active: Vec<&crate::db::Agent> = state
@@ -1077,15 +1088,17 @@ pub fn assess(
             .to_string();
         let scores = score_trace(trace, graph);
         for (index, metric) in metrics.iter().enumerate() {
-            totals[index] += scores
-                .get(metric)
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
+            totals[index] += scores.get(metric).and_then(Value::as_f64).unwrap_or(0.0);
         }
         trace_scores.push((id, scores));
     }
     let averages = if traces.is_empty() {
-        json::obj(metrics.iter().map(|metric| (*metric, json::f(0.0))).collect())
+        json::obj(
+            metrics
+                .iter()
+                .map(|metric| (*metric, json::f(0.0)))
+                .collect(),
+        )
     } else {
         let divisor = traces.len() as f64;
         json::obj(
@@ -1192,8 +1205,17 @@ fn event_matches(event_type: &str, responsibilities: &[String]) -> bool {
         (
             &["file_scan", "modified", "write"],
             &[
-                "write", "edit", "modify", "implement", "develop", "build", "author", "produce",
-                "create", "code", "fix",
+                "write",
+                "edit",
+                "modify",
+                "implement",
+                "develop",
+                "build",
+                "author",
+                "produce",
+                "create",
+                "code",
+                "fix",
             ],
         ),
         (
@@ -1207,24 +1229,41 @@ fn event_matches(event_type: &str, responsibilities: &[String]) -> bool {
         (
             &["read", "search", "explore"],
             &[
-                "read", "review", "explore", "research", "investigate", "analyze", "examine",
-                "inspect", "quality",
+                "read",
+                "review",
+                "explore",
+                "research",
+                "investigate",
+                "analyze",
+                "examine",
+                "inspect",
+                "quality",
             ],
         ),
         (
             &["test", "run_tests"],
-            &["test", "verify", "validate", "quality", "qa", "check", "assert", "ensure"],
+            &[
+                "test", "verify", "validate", "quality", "qa", "check", "assert", "ensure",
+            ],
         ),
         (
             &["plan", "decompose"],
             &[
-                "plan", "decompose", "design", "architect", "organize", "prioritize", "schedule",
+                "plan",
+                "decompose",
+                "design",
+                "architect",
+                "organize",
+                "prioritize",
+                "schedule",
                 "scope",
             ],
         ),
         (
             &["deploy", "release", "publish"],
-            &["deploy", "release", "publish", "ship", "deliver", "pipeline"],
+            &[
+                "deploy", "release", "publish", "ship", "deliver", "pipeline",
+            ],
         ),
     ];
     for (types, keywords) in GROUPS {
@@ -1574,7 +1613,9 @@ pub fn who(
                 ]);
             }
             if let Some(existing) = state.claims.iter().find(|claim| {
-                claim.agent_id != agent_id && claim.expires_at > now && areas_overlap(&claim.area, area)
+                claim.agent_id != agent_id
+                    && claim.expires_at > now
+                    && areas_overlap(&claim.area, area)
             }) {
                 return json::obj(vec![
                     ("claimed", json::b(false)),
@@ -1864,7 +1905,10 @@ pub fn dashboard(state: &State) -> Value {
                             ("id", json::s(&task.id)),
                             ("parent_agent_id", json::s(&task.parent_agent_id)),
                             ("parent_task_id", json::opt_string(&task.parent_task_id)),
-                            ("assigned_agent_id", json::opt_string(&task.assigned_agent_id)),
+                            (
+                                "assigned_agent_id",
+                                json::opt_string(&task.assigned_agent_id),
+                            ),
                             ("description", json::s(&task.description)),
                             ("status", json::s(&task.status)),
                             (
@@ -1959,7 +2003,8 @@ pub fn dashboard(state: &State) -> Value {
                             ("from_agent_id", json::s(&row.from_agent_id)),
                             (
                                 "to_agents",
-                                json::parse_stored(&row.to_agents).unwrap_or_else(|_| json::arr(vec![])),
+                                json::parse_stored(&row.to_agents)
+                                    .unwrap_or_else(|_| json::arr(vec![])),
                             ),
                             ("document_path", json::opt_string(&row.document_path)),
                             ("handoff_type", json::s(&row.handoff_type)),
@@ -2012,11 +2057,7 @@ pub fn dashboard(state: &State) -> Value {
 
 pub fn claim_ownership(state: &mut State, path: &str, agent_id: &str, project_root: Option<&Path>) {
     let norm = normalize_path(path, project_root);
-    if state
-        .ownership
-        .iter()
-        .any(|row| row.document_path == norm)
-    {
+    if state.ownership.iter().any(|row| row.document_path == norm) {
         return;
     }
     state.ownership.push(Ownership {

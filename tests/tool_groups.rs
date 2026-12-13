@@ -6,9 +6,9 @@ use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
 /// The 50 tools of 0.8.0, `who`, the three handoff tools added in 1.1.0,
-/// `hand_back` and `get_hand_backs` added in 1.4.0, and the six `seals`
-/// tools added in 1.5.0.
-const TOTAL: usize = 62;
+/// `hand_back` and `get_hand_backs` added in 1.4.0, the six `seals`
+/// tools added in 1.5.0, and `validate_wave` + `seam_defect` added in 1.7.0.
+const TOTAL: usize = 64;
 
 /// Run `serve-mcp` with the given switches; send initialize, tools/list and
 /// the given tool calls; return every reply line.
@@ -24,7 +24,10 @@ fn scratch() -> std::path::PathBuf {
     let base = std::env::temp_dir().join(format!(
         "chub-groups-{}-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     std::fs::create_dir_all(base.join("project")).unwrap();
@@ -32,7 +35,11 @@ fn scratch() -> std::path::PathBuf {
 }
 
 /// Like `session`, with an AGENTS.md written to the project root first.
-fn session_with(env: &[(&str, &str)], agents_md: Option<&str>, calls: &[(&str, Value)]) -> (Output, Vec<Value>) {
+fn session_with(
+    env: &[(&str, &str)],
+    agents_md: Option<&str>,
+    calls: &[(&str, Value)],
+) -> (Output, Vec<Value>) {
     let base = scratch();
     if let Some(text) = agents_md {
         std::fs::write(base.join("project").join("AGENTS.md"), text).unwrap();
@@ -65,7 +72,10 @@ fn session_with(env: &[(&str, &str)], agents_md: Option<&str>, calls: &[(&str, V
                 ("jsonrpc", json::s("2.0")),
                 ("id", json::i(index as i64 + 3)),
                 ("method", json::s("tools/call")),
-                ("params", json::obj(vec![("name", json::s(*tool)), ("arguments", args.clone())])),
+                (
+                    "params",
+                    json::obj(vec![("name", json::s(*tool)), ("arguments", args.clone())]),
+                ),
             ])));
         }
         // A server that exits at startup closes stdin; ignore that error.
@@ -86,7 +96,12 @@ fn names(replies: &[Value]) -> Vec<String> {
         .and_then(Value::as_array)
         .unwrap()
         .iter()
-        .map(|tool| tool.get("name").and_then(Value::as_str).unwrap().to_string())
+        .map(|tool| {
+            tool.get("name")
+                .and_then(Value::as_str)
+                .unwrap()
+                .to_string()
+        })
         .collect()
 }
 
@@ -116,14 +131,23 @@ fn tool_text(reply: &Value) -> (String, bool) {
         .and_then(Value::as_str)
         .unwrap()
         .to_string();
-    (text, result.get("isError").and_then(Value::as_bool).unwrap_or(false))
+    (
+        text,
+        result
+            .get("isError")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    )
 }
 
 #[test]
 fn groups_cover_every_tool_once() {
     let (_, replies) = session(&[], &[]);
     let listed = sorted(names(&replies));
-    let grouped: Vec<String> = GROUPS.iter().flat_map(|(_, tools)| tools.iter().map(|t| t.to_string())).collect();
+    let grouped: Vec<String> = GROUPS
+        .iter()
+        .flat_map(|(_, tools)| tools.iter().map(|t| t.to_string()))
+        .collect();
     assert_eq!(grouped.len(), TOTAL);
     assert_eq!(sorted(grouped), listed);
 }
@@ -131,12 +155,22 @@ fn groups_cover_every_tool_once() {
 #[test]
 fn default_listing_is_unchanged() {
     let (_, plain) = session(&[], &[]);
-    let (_, blank) = session(&[("COORDINATIONHUB_TOOLS", "  "), ("COORDINATIONHUB_DISABLE", "")], &[]);
+    let (_, blank) = session(
+        &[
+            ("COORDINATIONHUB_TOOLS", "  "),
+            ("COORDINATIONHUB_DISABLE", ""),
+        ],
+        &[],
+    );
     assert_eq!(names(&plain).len(), TOTAL);
     assert_eq!(names(&plain).last().map(String::as_str), Some("who"));
     // Unswitched, the instructions say only when the hub applies.
     assert_eq!(
-        plain[0].get("result").unwrap().get("instructions").and_then(Value::as_str),
+        plain[0]
+            .get("result")
+            .unwrap()
+            .get("instructions")
+            .and_then(Value::as_str),
         Some(coordinationhub::mcp::WHEN_TO_USE)
     );
     // Blank switches count as unset: same bytes.
@@ -151,7 +185,10 @@ fn tools_allowlist_by_group_and_by_name() {
     want.extend(group("locks"));
     want.extend(group("tasks"));
     assert_eq!(sorted(names(&replies)), sorted(want));
-    let (_, replies) = session(&[("COORDINATIONHUB_TOOLS", "acquire_lock,send_message")], &[]);
+    let (_, replies) = session(
+        &[("COORDINATIONHUB_TOOLS", "acquire_lock,send_message")],
+        &[],
+    );
     let mut want = group("core");
     want.push("acquire_lock".into());
     want.push("send_message".into());
@@ -164,13 +201,19 @@ fn tools_allowlist_by_group_and_by_name() {
 fn disable_by_group_and_by_name_after_the_allowlist() {
     let (_, replies) = session(&[("COORDINATIONHUB_DISABLE", "spawn,diagnostics")], &[]);
     let listed = names(&replies);
-    assert_eq!(listed.len(), TOTAL - group("spawn").len() - group("diagnostics").len());
+    assert_eq!(
+        listed.len(),
+        TOTAL - group("spawn").len() - group("diagnostics").len()
+    );
     assert!(!listed.iter().any(|name| group("spawn").contains(name)));
     let (_, replies) = session(&[("COORDINATIONHUB_DISABLE", "who")], &[]);
     assert_eq!(names(&replies).len(), TOTAL - 1);
     assert!(!names(&replies).contains(&"who".to_string()));
     let (_, replies) = session(
-        &[("COORDINATIONHUB_TOOLS", "locks,tasks"), ("COORDINATIONHUB_DISABLE", "who,tasks")],
+        &[
+            ("COORDINATIONHUB_TOOLS", "locks,tasks"),
+            ("COORDINATIONHUB_DISABLE", "who,tasks"),
+        ],
         &[],
     );
     let mut want = group("core");
@@ -182,7 +225,13 @@ fn disable_by_group_and_by_name_after_the_allowlist() {
 fn a_disabled_tool_says_how_to_enable_it() {
     let (_, replies) = session(
         &[("COORDINATIONHUB_DISABLE", "locks")],
-        &[("acquire_lock", json::obj(vec![("document_path", json::s("a.md")), ("agent_id", json::s("x"))]))],
+        &[(
+            "acquire_lock",
+            json::obj(vec![
+                ("document_path", json::s("a.md")),
+                ("agent_id", json::s("x")),
+            ]),
+        )],
     );
     let (text, is_error) = tool_text(&replies[2]);
     assert!(is_error);
@@ -204,16 +253,31 @@ fn a_disabled_tool_says_how_to_enable_it() {
 
 #[test]
 fn active_groups_are_reported_once_switched() {
-    let (_, replies) = session(&[("COORDINATIONHUB_TOOLS", "locks")], &[("status", json::obj(vec![]))]);
-    let instructions = replies[0].get("result").unwrap().get("instructions").and_then(Value::as_str);
+    let (_, replies) = session(
+        &[("COORDINATIONHUB_TOOLS", "locks")],
+        &[("status", json::obj(vec![]))],
+    );
+    let instructions = replies[0]
+        .get("result")
+        .unwrap()
+        .get("instructions")
+        .and_then(Value::as_str);
     assert_eq!(
         instructions.map(|text| text.lines().next().unwrap_or("")),
-        Some(r#"CoordinationHub tool groups on: core, locks; off: tasks, messages, spawn, agents, diagnostics, seals. Change them in AGENTS.md with an agent-tools line "coordinationhub: tools <groups>" or "coordinationhub: disable <groups>"."#)
+        Some(
+            r#"CoordinationHub tool groups on: core, locks; off: tasks, messages, spawn, agents, diagnostics, seals. Change them in AGENTS.md with an agent-tools line "coordinationhub: tools <groups>" or "coordinationhub: disable <groups>"."#
+        )
     );
     let (text, _) = tool_text(&replies[2]);
     let status = json::parse(&text).unwrap();
-    assert_eq!(status.get("tool_groups").and_then(Value::as_str), Some("core, locks"));
-    assert_eq!(status.get("tools").and_then(Value::as_i64), Some((group("core").len() + group("locks").len()) as i64));
+    assert_eq!(
+        status.get("tool_groups").and_then(Value::as_str),
+        Some("core, locks")
+    );
+    assert_eq!(
+        status.get("tools").and_then(Value::as_i64),
+        Some((group("core").len() + group("locks").len()) as i64)
+    );
 }
 
 #[test]
@@ -228,7 +292,8 @@ fn an_unknown_name_exits_2_with_one_line() {
     ));
     let (out, _) = session(&[("COORDINATIONHUB_TOOLS", "locks,teh_tasks")], &[]);
     assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&out.stderr).starts_with(r#"COORDINATIONHUB_TOOLS: unknown group "teh_tasks";"#));
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .starts_with(r#"COORDINATIONHUB_TOOLS: unknown group "teh_tasks";"#));
     let (out, _) = session(&[("COORDINATIONHUB_DISABLE", "all")], &[]);
     assert_eq!(out.status.code(), Some(2));
 }
@@ -250,7 +315,10 @@ fn core_cannot_be_disabled() {
         r#"COORDINATIONHUB_DISABLE: tool "status" is in group "core", which is always on and cannot be disabled"#
     );
     // An allowlist that leaves core out still exposes it.
-    let (_, replies) = session(&[("COORDINATIONHUB_TOOLS", "messages")], &[("status", json::obj(vec![]))]);
+    let (_, replies) = session(
+        &[("COORDINATIONHUB_TOOLS", "messages")],
+        &[("status", json::obj(vec![]))],
+    );
     let listed = names(&replies);
     for tool in group("core") {
         assert!(listed.contains(&tool), "{tool} missing");
@@ -286,10 +354,18 @@ fn agents_md_block_chooses_the_groups() {
     want.extend(group("locks"));
     want.extend(group("tasks"));
     assert_eq!(sorted(names(&replies)), sorted(want));
-    let instructions = replies[0].get("result").unwrap().get("instructions").and_then(Value::as_str).unwrap();
+    let instructions = replies[0]
+        .get("result")
+        .unwrap()
+        .get("instructions")
+        .and_then(Value::as_str)
+        .unwrap();
     assert!(instructions.starts_with("CoordinationHub tool groups on: core, locks, tasks; off: messages, spawn, agents, diagnostics, seals."));
     assert_eq!(instructions.lines().count(), 2);
-    assert_eq!(instructions.lines().last(), Some(coordinationhub::mcp::WHEN_TO_USE));
+    assert_eq!(
+        instructions.lines().last(),
+        Some(coordinationhub::mcp::WHEN_TO_USE)
+    );
 }
 
 /// The single-agent setting AGENTS.md and README.md document: with one
@@ -301,10 +377,21 @@ fn the_solo_setting_leaves_only_core() {
     let (_, replies) = session_with(
         &[],
         Some(text),
-        &[("acquire_lock", json::obj(vec![("document_path", json::s("a.md")), ("agent_id", json::s("x"))]))],
+        &[(
+            "acquire_lock",
+            json::obj(vec![
+                ("document_path", json::s("a.md")),
+                ("agent_id", json::s("x")),
+            ]),
+        )],
     );
     assert_eq!(sorted(names(&replies)), sorted(group("core")));
-    let instructions = replies[0].get("result").unwrap().get("instructions").and_then(Value::as_str).unwrap();
+    let instructions = replies[0]
+        .get("result")
+        .unwrap()
+        .get("instructions")
+        .and_then(Value::as_str)
+        .unwrap();
     assert!(
         instructions.starts_with("CoordinationHub tool groups on: core; off: locks, tasks, messages, spawn, agents, diagnostics, seals."),
         "{instructions}"
@@ -320,7 +407,8 @@ fn the_solo_setting_leaves_only_core() {
 #[test]
 fn a_missing_block_or_an_example_inside_another_fence_changes_nothing() {
     let (_, plain) = session(&[], &[]);
-    let nested = "Example:\n\n````markdown\n```agent-tools\ncoordinationhub: disable spawn\n```\n````\n";
+    let nested =
+        "Example:\n\n````markdown\n```agent-tools\ncoordinationhub: disable spawn\n```\n````\n";
     for text in ["# Project\n\nNo block here.\n", nested] {
         let (_, replies) = session_with(&[], Some(text), &[]);
         assert_eq!(json::dumps(&replies[0]), json::dumps(&plain[0]));
@@ -330,14 +418,19 @@ fn a_missing_block_or_an_example_inside_another_fence_changes_nothing() {
 
 #[test]
 fn the_environment_wins_per_key() {
-    let text = "```agent-tools\ncoordinationhub: tools locks, tasks\ncoordinationhub: disable who\n```\n";
+    let text =
+        "```agent-tools\ncoordinationhub: tools locks, tasks\ncoordinationhub: disable who\n```\n";
     // The env allowlist replaces the file's tools line; the file's disable line still applies.
     let (_, replies) = session_with(&[("COORDINATIONHUB_TOOLS", "locks")], Some(text), &[]);
     let mut want = group("core");
     want.extend(group("locks").into_iter().filter(|tool| tool != "who"));
     assert_eq!(sorted(names(&replies)), sorted(want));
     // The env disable list replaces the file's disable line.
-    let (_, replies) = session_with(&[("COORDINATIONHUB_DISABLE", "acquire_lock")], Some(text), &[]);
+    let (_, replies) = session_with(
+        &[("COORDINATIONHUB_DISABLE", "acquire_lock")],
+        Some(text),
+        &[],
+    );
     let listed = names(&replies);
     assert!(listed.contains(&"who".to_string()));
     assert!(!listed.contains(&"acquire_lock".to_string()));
@@ -353,18 +446,30 @@ fn file_mistakes_are_warnings_not_failures() {
     // The good line applies; the two bad lines are skipped.
     let listed = names(&replies);
     assert_eq!(listed.len(), TOTAL - group("spawn").len());
-    let instructions = replies[0].get("result").unwrap().get("instructions").and_then(Value::as_str).unwrap();
+    let instructions = replies[0]
+        .get("result")
+        .unwrap()
+        .get("instructions")
+        .and_then(Value::as_str)
+        .unwrap();
     let lines: Vec<&str> = instructions.lines().collect();
     assert_eq!(lines.len(), 4);
     assert_eq!(
         lines[0],
         r#"AGENTS.md agent-tools: unknown group "lokcs" for coordinationhub; groups: core, locks, tasks, messages, spawn, agents, diagnostics, seals"#
     );
-    assert_eq!(lines[1], r#"AGENTS.md agent-tools: group "core" is always on and cannot be disabled for coordinationhub"#);
+    assert_eq!(
+        lines[1],
+        r#"AGENTS.md agent-tools: group "core" is always on and cannot be disabled for coordinationhub"#
+    );
     assert!(lines[2].starts_with("CoordinationHub tool groups on: "));
     let (text, _) = tool_text(&replies[2]);
     let status = json::parse(&text).unwrap();
-    assert!(status.get("tool_groups_warning").and_then(Value::as_str).unwrap().contains("unknown group \"lokcs\""));
+    assert!(status
+        .get("tool_groups_warning")
+        .and_then(Value::as_str)
+        .unwrap()
+        .contains("unknown group \"lokcs\""));
 }
 
 #[test]
@@ -416,19 +521,39 @@ fn editing_the_block_mid_session_updates_the_list() {
         }
     };
     let list = r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#;
-    let count = |reply: &Value| reply.get("result").and_then(|r| r.get("tools")).and_then(Value::as_array).map(|t| t.len());
+    let count = |reply: &Value| {
+        reply
+            .get("result")
+            .and_then(|r| r.get("tools"))
+            .and_then(Value::as_array)
+            .map(|t| t.len())
+    };
     let init = send(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
     let caps = init[0].get("result").unwrap().get("capabilities").unwrap();
-    assert_eq!(caps.get("tools").and_then(|t| t.get("listChanged")), Some(&Value::Bool(true)));
+    assert_eq!(
+        caps.get("tools").and_then(|t| t.get("listChanged")),
+        Some(&Value::Bool(true))
+    );
     assert_eq!(count(&send(list)[0]), Some(TOTAL));
     // The agent adds a block: the next request is preceded by the notification.
-    std::fs::write(project.join("AGENTS.md"), "```agent-tools\ncoordinationhub: disable spawn\n```\n").unwrap();
+    std::fs::write(
+        project.join("AGENTS.md"),
+        "```agent-tools\ncoordinationhub: disable spawn\n```\n",
+    )
+    .unwrap();
     let replies = send(list);
     assert_eq!(replies.len(), 2);
-    assert_eq!(replies[0].get("method").and_then(Value::as_str), Some("notifications/tools/list_changed"));
+    assert_eq!(
+        replies[0].get("method").and_then(Value::as_str),
+        Some("notifications/tools/list_changed")
+    );
     assert_eq!(count(&replies[1]), Some(TOTAL - group("spawn").len()));
     // An edit that leaves the same tools on sends no notification.
-    std::fs::write(project.join("AGENTS.md"), "```agent-tools\n# still no spawning here\ncoordinationhub: disable spawn\n```\n").unwrap();
+    std::fs::write(
+        project.join("AGENTS.md"),
+        "```agent-tools\n# still no spawning here\ncoordinationhub: disable spawn\n```\n",
+    )
+    .unwrap();
     let replies = send(list);
     assert_eq!(replies.len(), 1);
     assert_eq!(count(&replies[0]), Some(TOTAL - group("spawn").len()));
@@ -474,9 +599,16 @@ fn this_repos_agents_md_examples_switch_nothing() {
             .unwrap();
     }
     let out = child.wait_with_output().unwrap();
-    let replies: Vec<Value> = String::from_utf8_lossy(&out.stdout).lines().map(|line| json::parse(line).unwrap()).collect();
+    let replies: Vec<Value> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|line| json::parse(line).unwrap())
+        .collect();
     assert_eq!(
-        replies[0].get("result").unwrap().get("instructions").and_then(Value::as_str),
+        replies[0]
+            .get("result")
+            .unwrap()
+            .get("instructions")
+            .and_then(Value::as_str),
         Some(coordinationhub::mcp::WHEN_TO_USE)
     );
     assert_eq!(names(&replies).len(), TOTAL);

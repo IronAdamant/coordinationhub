@@ -116,7 +116,9 @@ pub fn is_loopback_host(host: &str) -> bool {
     if bare.eq_ignore_ascii_case("localhost") {
         return true;
     }
-    bare.parse::<IpAddr>().map(|ip| ip.is_loopback()).unwrap_or(false)
+    bare.parse::<IpAddr>()
+        .map(|ip| ip.is_loopback())
+        .unwrap_or(false)
 }
 
 /// Percent-encodes everything but RFC 3986 unreserved characters, so a
@@ -140,7 +142,11 @@ fn percent_encode(text: &str) -> String {
 /// bar.
 pub fn dashboard_url(host: &str, port: u16, token: Option<&str>) -> String {
     match token {
-        Some(token) => format!("http://{}/#token={}", authority(host, port), percent_encode(token)),
+        Some(token) => format!(
+            "http://{}/#token={}",
+            authority(host, port),
+            percent_encode(token)
+        ),
         None => format!("http://{}/", authority(host, port)),
     }
 }
@@ -267,12 +273,19 @@ pub fn serve(
             "--no-auth with --host {host} would let anyone who can reach that address call every tool. Keep auth on (drop --no-auth), or bind a loopback address (127.0.0.1, ::1 or localhost)"
         ));
     }
-    let token = if no_auth { None } else { Some(make_token(auth_token)?) };
+    let token = if no_auth {
+        None
+    } else {
+        Some(make_token(auth_token)?)
+    };
     let engine = Engine::open(storage.as_deref(), project.as_deref(), namespace)?;
     let waits = Arc::new(Waits::new(storage, project, namespace));
     let listener = TcpListener::bind((host, port))
         .map_err(|e| format!("cannot listen on {}: {e}", authority(host, port)))?;
-    let port = listener.local_addr().map(|addr| addr.port()).unwrap_or(port);
+    let port = listener
+        .local_addr()
+        .map(|addr| addr.port())
+        .unwrap_or(port);
     if !local_only {
         eprintln!(
             "Warning: listening on {host}, which is not a loopback address: anyone who can reach it and has the token can call every tool, and the token crosses the network unencrypted."
@@ -306,7 +319,11 @@ pub fn serve(
             println!("Press Ctrl+C to stop");
         }
     }
-    let config = Arc::new(Config { token, host: host.to_string(), port });
+    let config = Arc::new(Config {
+        token,
+        host: host.to_string(),
+        port,
+    });
     let engine = Arc::new(Mutex::new(engine));
     crate::house::spawn(engine.clone());
     let open = Arc::new(AtomicUsize::new(0));
@@ -341,11 +358,19 @@ pub fn serve(
 /// does not read cannot hold up the connections that are served.
 fn turn_away(limit: usize) -> std::sync::mpsc::SyncSender<TcpStream> {
     let (queue, refused) = std::sync::mpsc::sync_channel::<TcpStream>(64);
-    let body = error_body(&format!("server busy: {limit} connections are open; retry in a moment"));
+    let body = error_body(&format!(
+        "server busy: {limit} connections are open; retry in a moment"
+    ));
     let _ = std::thread::Builder::new().spawn(move || {
         for mut stream in refused {
             let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
-            let _ = finish(&mut stream, 503, "application/json", body.as_bytes(), &["Retry-After: 1"]);
+            let _ = finish(
+                &mut stream,
+                503,
+                "application/json",
+                body.as_bytes(),
+                &["Retry-After: 1"],
+            );
         }
     });
     queue
@@ -401,7 +426,12 @@ fn read_some(stream: &mut TcpStream, buf: &mut [u8], deadline: Deadline) -> Resu
         match stream.read(buf) {
             Ok(n) => return Ok(n),
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(err) if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
                 return refuse(408, deadline.late);
             }
             Err(_) => return Err(Refusal::Closed),
@@ -422,7 +452,10 @@ fn read_head(stream: &mut TcpStream, deadline: Deadline) -> Result<Head, Refusal
             if buf.is_empty() {
                 return Err(Refusal::Closed);
             }
-            return refuse(400, "the connection closed before the request head ended (a blank line was expected)");
+            return refuse(
+                400,
+                "the connection closed before the request head ended (a blank line was expected)",
+            );
         }
         let fresh = buf.len();
         buf.extend_from_slice(&chunk[..got]);
@@ -456,12 +489,19 @@ fn read_head(stream: &mut TcpStream, deadline: Deadline) -> Result<Head, Refusal
     };
     let mut lines = text.split("\r\n");
     let mut parts = lines.next().unwrap_or("").split(' ');
-    let (Some(method), Some(target), Some(version), None) = (parts.next(), parts.next(), parts.next(), parts.next())
+    let (Some(method), Some(target), Some(version), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
     else {
-        return refuse(400, "malformed request line (expected: METHOD /path HTTP/1.1)");
+        return refuse(
+            400,
+            "malformed request line (expected: METHOD /path HTTP/1.1)",
+        );
     };
     if method.is_empty() || !target.starts_with('/') || !version.starts_with("HTTP/1.") {
-        return refuse(400, "malformed request line (expected: METHOD /path HTTP/1.1)");
+        return refuse(
+            400,
+            "malformed request line (expected: METHOD /path HTTP/1.1)",
+        );
     }
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let mut headers: Vec<(String, String)> = Vec::new();
@@ -476,8 +516,10 @@ fn read_head(stream: &mut TcpStream, deadline: Deadline) -> Result<Head, Refusal
         let value = value.trim().to_string();
         // Two different values for one of these mean two parsers could
         // disagree about where the request ends or who it is for.
-        if matches!(name.as_str(), "host" | "content-length" | "authorization" | "origin" | "content-type")
-            && headers.iter().any(|(seen, _)| *seen == name)
+        if matches!(
+            name.as_str(),
+            "host" | "content-length" | "authorization" | "origin" | "content-type"
+        ) && headers.iter().any(|(seen, _)| *seen == name)
         {
             return refuse(400, format!("the {name} header appears more than once"));
         }
@@ -494,9 +536,16 @@ fn read_head(stream: &mut TcpStream, deadline: Deadline) -> Result<Head, Refusal
 
 /// Reads exactly the `Content-Length` bytes of the body: no more than
 /// `MAX_BODY`, and UTF-8.
-fn read_body(stream: &mut TcpStream, head: &mut Head, deadline: Deadline) -> Result<String, Refusal> {
+fn read_body(
+    stream: &mut TcpStream,
+    head: &mut Head,
+    deadline: Deadline,
+) -> Result<String, Refusal> {
     if head.header("transfer-encoding").is_some() {
-        return refuse(501, "Transfer-Encoding is not supported; send the body with Content-Length");
+        return refuse(
+            501,
+            "Transfer-Encoding is not supported; send the body with Content-Length",
+        );
     }
     let Some(length) = head.header("content-length") else {
         return refuse(411, "POST /call needs a Content-Length header");
@@ -517,12 +566,16 @@ fn read_body(stream: &mut TcpStream, head: &mut Head, deadline: Deadline) -> Res
         if got == 0 {
             return refuse(
                 400,
-                format!("the body ended after {} of the {len} bytes Content-Length announced", body.len()),
+                format!(
+                    "the body ended after {} of the {len} bytes Content-Length announced",
+                    body.len()
+                ),
             );
         }
         body.extend_from_slice(&chunk[..got]);
     }
-    String::from_utf8(body).map_err(|_| Refusal::Status(400, "the request body is not UTF-8".into()))
+    String::from_utf8(body)
+        .map_err(|_| Refusal::Status(400, "the request body is not UTF-8".into()))
 }
 
 /// Splits a Host header into its name and port.
@@ -598,7 +651,8 @@ fn authorized(header: Option<&str>, expected: &str) -> bool {
     let Some((scheme, token)) = value.trim().split_once(' ') else {
         return false;
     };
-    scheme.eq_ignore_ascii_case("bearer") && same_secret(token.trim().as_bytes(), expected.as_bytes())
+    scheme.eq_ignore_ascii_case("bearer")
+        && same_secret(token.trim().as_bytes(), expected.as_bytes())
 }
 
 fn error_body(why: &str) -> String {
@@ -616,25 +670,48 @@ fn dispatch_connection(
         Ok(head) => head,
         Err(Refusal::Closed) => return Ok(()),
         Err(Refusal::Status(status, why)) => {
-            return finish(&mut stream, status, "application/json", error_body(&why).as_bytes(), &[]);
+            return finish(
+                &mut stream,
+                status,
+                "application/json",
+                error_body(&why).as_bytes(),
+                &[],
+            );
         }
     };
     // Who is this request for, and where does it come from?
     let arrived_on = stream.local_addr().ok().map(|addr| addr.ip());
     let host = head.header("host").unwrap_or("").to_string();
     if !host_allowed(&host, config, arrived_on) {
-        let shown = if is_loopback_host(&config.host) { "127.0.0.1" } else { &config.host };
+        let shown = if is_loopback_host(&config.host) {
+            "127.0.0.1"
+        } else {
+            &config.host
+        };
         let why = format!(
             "Host header {} does not name this server; use http://{}",
             json::dumps(&json::s(&host)),
             authority(shown, config.port)
         );
-        return finish(&mut stream, 421, "application/json", error_body(&why).as_bytes(), &[]);
+        return finish(
+            &mut stream,
+            421,
+            "application/json",
+            error_body(&why).as_bytes(),
+            &[],
+        );
     }
     if let Some(origin) = head.header("origin") {
         if !origin.eq_ignore_ascii_case(&format!("http://{}", host.trim())) {
-            let why = "cross-origin request refused: the Origin header is not this server's own address";
-            return finish(&mut stream, 403, "application/json", error_body(why).as_bytes(), &[]);
+            let why =
+                "cross-origin request refused: the Origin header is not this server's own address";
+            return finish(
+                &mut stream,
+                403,
+                "application/json",
+                error_body(why).as_bytes(),
+                &[],
+            );
         }
     }
     let open = head.path == "/" || head.path == "/health";
@@ -658,23 +735,31 @@ fn dispatch_connection(
             let body = b"{\"error\": \"too many SSE connections\"}";
             return finish(&mut stream, 429, "application/json", body, &[]);
         }
-        let last = head.header("last-event-id").map(|value| value.to_string()).or_else(|| {
-            head.query
-                .split('&')
-                .find_map(|pair| pair.strip_prefix("last-event-id=").map(|value| value.to_string()))
-        });
+        let last = head
+            .header("last-event-id")
+            .map(|value| value.to_string())
+            .or_else(|| {
+                head.query.split('&').find_map(|pair| {
+                    pair.strip_prefix("last-event-id=")
+                        .map(|value| value.to_string())
+                })
+            });
         let result = serve_events(stream, engine, last.as_deref());
         sse_release(&ip);
         return result;
     }
     let deadline = Deadline::body(Instant::now());
-    let (status, kind, body, extra) = match answer(&mut stream, &engine, &waits, &mut head, deadline) {
-        Ok(reply) => reply,
-        Err(Refusal::Closed) => return Ok(()),
-        Err(Refusal::Status(status, why)) => {
-            (status, "application/json", error_body(&why).into_bytes(), Vec::new())
-        }
-    };
+    let (status, kind, body, extra) =
+        match answer(&mut stream, &engine, &waits, &mut head, deadline) {
+            Ok(reply) => reply,
+            Err(Refusal::Closed) => return Ok(()),
+            Err(Refusal::Status(status, why)) => (
+                status,
+                "application/json",
+                error_body(&why).into_bytes(),
+                Vec::new(),
+            ),
+        };
     finish(&mut stream, status, kind, &body, &extra)
 }
 
@@ -685,8 +770,12 @@ fn serve_events(
 ) -> Result<(), String> {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\n\r\n";
-    stream.write_all(header.as_bytes()).map_err(|e| e.to_string())?;
-    let mut seen = last_id.and_then(|value| value.parse::<u64>().ok()).unwrap_or(0);
+    stream
+        .write_all(header.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut seen = last_id
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(0);
     let mut primed = false;
     let started = Instant::now();
     let mut quiet_ticks = 0_u32;
@@ -702,7 +791,10 @@ fn serve_events(
             if !primed || cursor != seen {
                 seen = cursor;
                 primed = true;
-                Some(format!("id: {cursor}\ndata: {}\n\n", json::dumps(&engine.dashboard())))
+                Some(format!(
+                    "id: {cursor}\ndata: {}\n\n",
+                    json::dumps(&engine.dashboard())
+                ))
             } else {
                 None
             }
@@ -838,7 +930,13 @@ fn reason(status: u16) -> &'static str {
     }
 }
 
-fn respond(stream: &mut TcpStream, status: u16, kind: &str, body: &[u8], extra: &[&str]) -> std::io::Result<()> {
+fn respond(
+    stream: &mut TcpStream,
+    status: u16,
+    kind: &str,
+    body: &[u8],
+    extra: &[&str],
+) -> std::io::Result<()> {
     let mut header = format!(
         "HTTP/1.0 {status} {}\r\nContent-Type: {kind}\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n",
         reason(status)
@@ -847,7 +945,10 @@ fn respond(stream: &mut TcpStream, status: u16, kind: &str, body: &[u8], extra: 
         header.push_str(line);
         header.push_str("\r\n");
     }
-    header.push_str(&format!("Content-Length: {}\r\nConnection: close\r\n\r\n", body.len()));
+    header.push_str(&format!(
+        "Content-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    ));
     // Head and body in one write, so a client never gets one without
     // the other.
     let mut message = header.into_bytes();
@@ -859,7 +960,13 @@ fn respond(stream: &mut TcpStream, status: u16, kind: &str, body: &[u8], extra: 
 /// Sends the response, then lets the client finish talking before the
 /// socket closes. Closing with unread request bytes resets the connection,
 /// and the client would lose the very answer that says what was wrong.
-fn finish(stream: &mut TcpStream, status: u16, kind: &str, body: &[u8], extra: &[&str]) -> Result<(), String> {
+fn finish(
+    stream: &mut TcpStream,
+    status: u16,
+    kind: &str,
+    body: &[u8],
+    extra: &[&str],
+) -> Result<(), String> {
     let sent = respond(stream, status, kind, body, extra);
     let _ = stream.shutdown(Shutdown::Write);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(250)));
@@ -882,14 +989,25 @@ mod tests {
     use super::*;
 
     fn config(host: &str, port: u16) -> Config {
-        Config { token: None, host: host.to_string(), port }
+        Config {
+            token: None,
+            host: host.to_string(),
+            port,
+        }
     }
 
     #[test]
     fn host_must_name_this_server() {
         let local = config("127.0.0.1", 9898);
         let on_loopback = Some("127.0.0.1".parse().unwrap());
-        for good in ["127.0.0.1:9898", "localhost:9898", "LocalHost:9898", "[::1]:9898", "127.0.0.2:9898", " 127.0.0.1:9898 "] {
+        for good in [
+            "127.0.0.1:9898",
+            "localhost:9898",
+            "LocalHost:9898",
+            "[::1]:9898",
+            "127.0.0.2:9898",
+            " 127.0.0.1:9898 ",
+        ] {
             assert!(host_allowed(good, &local, on_loopback), "{good}");
         }
         for bad in [
@@ -938,10 +1056,24 @@ mod tests {
 
     #[test]
     fn loopback_hosts_are_recognised() {
-        for host in ["127.0.0.1", "127.8.9.1", "::1", "[::1]", "localhost", "LOCALHOST"] {
+        for host in [
+            "127.0.0.1",
+            "127.8.9.1",
+            "::1",
+            "[::1]",
+            "localhost",
+            "LOCALHOST",
+        ] {
             assert!(is_loopback_host(host), "{host}");
         }
-        for host in ["0.0.0.0", "::", "192.168.1.5", "example.com", "localhost.example.com", ""] {
+        for host in [
+            "0.0.0.0",
+            "::",
+            "192.168.1.5",
+            "example.com",
+            "localhost.example.com",
+            "",
+        ] {
             assert!(!is_loopback_host(host), "{host}");
         }
     }
@@ -950,13 +1082,27 @@ mod tests {
     fn secrets_compare_by_value() {
         assert!(same_secret(b"maple-token", b"maple-token"));
         assert!(same_secret(b"", b""));
-        for wrong in ["maple-toke", "maple-token2", "Maple-token", "", "maple-tokem", "xaple-token"] {
+        for wrong in [
+            "maple-toke",
+            "maple-token2",
+            "Maple-token",
+            "",
+            "maple-tokem",
+            "xaple-token",
+        ] {
             assert!(!same_secret(wrong.as_bytes(), b"maple-token"), "{wrong}");
         }
         assert!(authorized(Some("Bearer maple-token"), "maple-token"));
         assert!(authorized(Some("bearer maple-token"), "maple-token"));
         assert!(authorized(Some("  Bearer   maple-token  "), "maple-token"));
-        for wrong in ["maple-token", "Basic maple-token", "Bearer", "Bearer maple-token x", "Bearermaple-token", ""] {
+        for wrong in [
+            "maple-token",
+            "Basic maple-token",
+            "Bearer",
+            "Bearer maple-token x",
+            "Bearermaple-token",
+            "",
+        ] {
             assert!(!authorized(Some(wrong), "maple-token"), "{wrong}");
         }
         assert!(!authorized(None, "maple-token"));
@@ -973,26 +1119,46 @@ mod tests {
         assert!(!first.ends_with("0000000000000000"), "{first}");
         assert_ne!(first, "0".repeat(32));
         assert_eq!(make_token(Some("chosen".into())).unwrap(), "chosen");
-        assert!(make_token(Some(String::new())).unwrap_err().contains("empty"));
-        assert!(make_token(Some("two words".into())).unwrap_err().contains("spaces"));
+        assert!(make_token(Some(String::new()))
+            .unwrap_err()
+            .contains("empty"));
+        assert!(make_token(Some("two words".into()))
+            .unwrap_err()
+            .contains("spaces"));
         assert!(make_token(Some("line\nbreak".into())).is_err());
     }
 
     #[test]
     fn the_dashboard_url_keeps_the_token_in_the_fragment() {
-        assert_eq!(dashboard_url("127.0.0.1", 9898, Some("abc123")), "http://127.0.0.1:9898/#token=abc123");
-        assert_eq!(dashboard_url("127.0.0.1", 9898, None), "http://127.0.0.1:9898/");
-        assert_eq!(dashboard_url("::1", 9898, Some("t")), "http://[::1]:9898/#token=t");
+        assert_eq!(
+            dashboard_url("127.0.0.1", 9898, Some("abc123")),
+            "http://127.0.0.1:9898/#token=abc123"
+        );
+        assert_eq!(
+            dashboard_url("127.0.0.1", 9898, None),
+            "http://127.0.0.1:9898/"
+        );
+        assert_eq!(
+            dashboard_url("::1", 9898, Some("t")),
+            "http://[::1]:9898/#token=t"
+        );
         // Nothing a shell or `start` treats specially survives.
         let url = dashboard_url("127.0.0.1", 1, Some("a&b|c\"d%e^f<g>"));
-        assert_eq!(url, "http://127.0.0.1:1/#token=a%26b%7Cc%22d%25e%5Ef%3Cg%3E");
+        assert_eq!(
+            url,
+            "http://127.0.0.1:1/#token=a%26b%7Cc%22d%25e%5Ef%3Cg%3E"
+        );
     }
 
     #[cfg(unix)]
     #[test]
     fn the_dashboard_log_is_owner_only() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("chub-log-{}-{}", std::process::id(), crate::util::now()));
+        let dir = std::env::temp_dir().join(format!(
+            "chub-log-{}-{}",
+            std::process::id(),
+            crate::util::now()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         // A new file.
@@ -1006,7 +1172,10 @@ mod tests {
         let mut file = open_private_log(&old).unwrap();
         file.write_all(b"appended\n").unwrap();
         assert_eq!(mode(&old), 0o600);
-        assert_eq!(std::fs::read_to_string(&old).unwrap(), "Auth token: left-over\nappended\n");
+        assert_eq!(
+            std::fs::read_to_string(&old).unwrap(),
+            "Auth token: left-over\nappended\n"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

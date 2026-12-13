@@ -51,7 +51,10 @@ fn subtask_does_not_emit_task_created() {
             ("description", json::s("moor the skiff")),
         ]),
     );
-    let before = topics(&engine).into_iter().filter(|t| t == "task.created").count();
+    let before = topics(&engine)
+        .into_iter()
+        .filter(|t| t == "task.created")
+        .count();
     call(
         &mut engine,
         "create_subtask",
@@ -62,7 +65,10 @@ fn subtask_does_not_emit_task_created() {
             ("description", json::s("coil the line")),
         ]),
     );
-    let after = topics(&engine).into_iter().filter(|t| t == "task.created").count();
+    let after = topics(&engine)
+        .into_iter()
+        .filter(|t| t == "task.created")
+        .count();
     assert_eq!(before, 1);
     assert_eq!(after, 1);
 }
@@ -153,7 +159,12 @@ fn hotspot_ties_follow_path() {
         .and_then(Value::as_array)
         .unwrap()
         .iter()
-        .map(|row| row.get("document_path").and_then(Value::as_str).unwrap().to_string())
+        .map(|row| {
+            row.get("document_path")
+                .and_then(Value::as_str)
+                .unwrap()
+                .to_string()
+        })
         .collect();
     assert!(paths[0].ends_with("alpha.md"), "{paths:?}");
     assert!(paths[1].ends_with("zeta.md"), "{paths:?}");
@@ -162,7 +173,10 @@ fn hotspot_ties_follow_path() {
 #[test]
 fn command_help_matches_the_flag_list() {
     let bin = env!("CARGO_BIN_EXE_coordinationhub");
-    let output = Command::new(bin).args(["heartbeat", "--help"]).output().unwrap();
+    let output = Command::new(bin)
+        .args(["heartbeat", "--help"])
+        .output()
+        .unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(text.contains("--replica"), "{text}");
     assert!(text.contains("-j, --json"), "{text}");
@@ -173,7 +187,10 @@ fn command_help_matches_the_flag_list() {
         .unwrap();
     assert_eq!(unknown.status.code(), Some(2));
     let err = String::from_utf8_lossy(&unknown.stderr);
-    assert!(err.contains("unrecognized arguments: --no-such-flag"), "{err}");
+    assert!(
+        err.contains("unrecognized arguments: --no-such-flag"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -181,5 +198,8 @@ fn missing_field_validation_has_no_tool_prefix() {
     let mut engine = engine("valid");
     let err = call(&mut engine, "heartbeat", json::obj(vec![]));
     let text = err.get("error").and_then(Value::as_str).unwrap_or("");
-    assert_eq!(text, "Input validation error: 'agent_id' is a required property");
+    assert_eq!(
+        text,
+        "Input validation error: 'agent_id' is a required property"
+    );
 }

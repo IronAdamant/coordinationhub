@@ -1,6 +1,6 @@
 # CoordinationHub
 
-Updated 2026-12-06 for 1.6.1. This file lists the tree. `AGENTS.md` describes each module and the store. The Python 0.8.0 program that 1.0.0 replaced is not part of this repository.
+Updated 2026-12-13 for 1.7.0. This file lists the tree. `AGENTS.md` describes each module and the store. The Python 0.8.0 program that 1.0.0 replaced is not part of this repository.
 
 ## Purpose
 
@@ -29,14 +29,15 @@ Live coordination for coding agents: identity, file locks, tasks, messages, hand
 | `src/rand.rs` | Operating-system random bytes |
 | `src/validate.rs` | Argument checks |
 | `src/act_identity.rs` | Agents |
-| `src/act_lock.rs` | Locks, conflicts, notifications |
+| `src/act_lock.rs` | Locks, scope checks, wave disjointness (`validate_wave`), conflicts, notifications |
 | `src/act_board.rs` | Tasks, messages, leases, spawns, handoffs |
 | `src/act_view.rs` | Status, graph, scan, tree, assessment, `who` |
-| `src/act_seal.rs` | Seals, plan state, path globs, the superseded-area gate |
+| `src/act_seal.rs` | Seals, plan state, path globs, superseded-area gate, `seam_defect` alerts |
 | `src/gate.rs` | `coordinationhub gate`, `plan` and `seals`, read-only |
+| `src/wave_cli.rs` | `coordinationhub validate-wave` and `seam-defect` CLI subcommands |
 | `src/sigillum_core.rs` | Sigillum's core, copied verbatim (SHA-256, `sha256-c1`, stamps) |
 | `src/util.rs` | Clock, paths, limits, file lock |
-| `assets/tools.json` | The 61 tool schemas (the 62nd tool, `who`, is added by the engine) |
+| `assets/tools.json` | The 63 tool schemas (the 64th tool, `who`, is added by the engine) |
 | `assets/dashboard.html` | Dashboard page |
 | `assets/monitor_skill.md` | The skill `init --monitor-skill` installs |
 | `examples/bench.rs`, `examples/bench_baseline.txt` | The speed gate and the figures it holds each row to |
@@ -54,7 +55,7 @@ Live coordination for coding agents: identity, file locks, tasks, messages, hand
 
 ## Counts
 
-The live MCP tool list has 62 tools: the 61 schemas in `assets/tools.json` plus `who`. `GROUPS` in `src/groups.rs` puts each of the 62 in one of eight groups, and `tests/tool_groups.rs` checks that every listed tool is in exactly one group and that the list has 62.
+The live MCP tool list has 64 tools: the 63 schemas in `assets/tools.json` plus `who`. `GROUPS` in `src/groups.rs` puts each of the 64 in one of eight groups, and `tests/tool_groups.rs` checks that every listed tool is in exactly one group and that the list has 64.
 
 ## Removed in the Rust tree
 

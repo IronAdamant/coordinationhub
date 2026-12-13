@@ -48,7 +48,13 @@ impl Session {
             .unwrap();
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
-        let mut session = Session { name, child, stdin, stdout, seq: 0 };
+        let mut session = Session {
+            name,
+            child,
+            stdin,
+            stdout,
+            seq: 0,
+        };
         session.send("initialize", json::obj(vec![]));
         session
     }
@@ -84,10 +90,22 @@ impl Session {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let is_error = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
-        log.push(Timing { agent: self.name, tool: tool.to_string(), millis, bytes: text.len() });
+        let is_error = result
+            .get("isError")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        log.push(Timing {
+            agent: self.name,
+            tool: tool.to_string(),
+            millis,
+            bytes: text.len(),
+        });
         let value = json::parse(&text).unwrap_or(Value::Null);
-        Reply { value, text, is_error }
+        Reply {
+            value,
+            text,
+            is_error,
+        }
     }
 
     fn close(mut self) {
@@ -144,18 +162,48 @@ fn planner_and_two_workers_share_one_hub() {
     let mut w2 = Session::open("w2", &store, &project);
 
     // Identity: each session registers; the last sees all three.
-    planner.call(&mut log, "register_agent", obj(vec![("agent_id", s("planner"))]));
-    w1.call(&mut log, "register_agent", obj(vec![("agent_id", s("w1")), ("parent_id", s("planner"))]));
-    let joined = w2.call(&mut log, "register_agent", obj(vec![("agent_id", s("w2")), ("parent_id", s("planner"))]));
-    assert_eq!(joined.value.get("registered_agents").and_then(Value::as_array).map(|a| a.len()), Some(3));
+    planner.call(
+        &mut log,
+        "register_agent",
+        obj(vec![("agent_id", s("planner"))]),
+    );
+    w1.call(
+        &mut log,
+        "register_agent",
+        obj(vec![("agent_id", s("w1")), ("parent_id", s("planner"))]),
+    );
+    let joined = w2.call(
+        &mut log,
+        "register_agent",
+        obj(vec![("agent_id", s("w2")), ("parent_id", s("planner"))]),
+    );
+    assert_eq!(
+        joined
+            .value
+            .get("registered_agents")
+            .and_then(Value::as_array)
+            .map(|a| a.len()),
+        Some(3)
+    );
 
     // Leadership: the planner leads; a worker is refused and told by whom and until when.
-    let lease = planner.call(&mut log, "acquire_coordinator_lease", obj(vec![("agent_id", s("planner")), ("ttl", json::i(60))]));
+    let lease = planner.call(
+        &mut log,
+        "acquire_coordinator_lease",
+        obj(vec![("agent_id", s("planner")), ("ttl", json::i(60))]),
+    );
     assert_eq!(lease.value.get("acquired"), Some(&Value::Bool(true)));
-    let refused = w1.call(&mut log, "acquire_coordinator_lease", obj(vec![("agent_id", s("w1"))]));
+    let refused = w1.call(
+        &mut log,
+        "acquire_coordinator_lease",
+        obj(vec![("agent_id", s("w1"))]),
+    );
     assert_eq!(refused.value.get("acquired"), Some(&Value::Bool(false)));
     let holder = refused.value.get("holder").cloned().unwrap();
-    assert_eq!(holder.get("holder_id").and_then(Value::as_str), Some("planner"));
+    assert_eq!(
+        holder.get("holder_id").and_then(Value::as_str),
+        Some("planner")
+    );
     assert!(holder.get("expires_at").and_then(Value::as_f64).is_some());
 
     // Work board: three tasks, one depending on another.
@@ -183,33 +231,124 @@ fn planner_and_two_workers_share_one_hub() {
     // Claims: each worker takes a task and starts it. Assignment alone keeps
     // a task pending (and listed for its assignee); in_progress takes it
     // off the available list.
-    w1.call(&mut log, "assign_task", obj(vec![("task_id", s("T-api")), ("assigned_agent_id", s("w1"))]));
-    let mine = w1.call(&mut log, "get_available_tasks", obj(vec![("agent_id", s("w1"))]));
+    w1.call(
+        &mut log,
+        "assign_task",
+        obj(vec![
+            ("task_id", s("T-api")),
+            ("assigned_agent_id", s("w1")),
+        ]),
+    );
+    let mine = w1.call(
+        &mut log,
+        "get_available_tasks",
+        obj(vec![("agent_id", s("w1"))]),
+    );
     assert_eq!(ids(&mine, "tasks"), vec!["T-api".to_string()]);
-    w1.call(&mut log, "update_task_status", obj(vec![("task_id", s("T-api")), ("status", s("in_progress"))]));
-    w2.call(&mut log, "assign_task", obj(vec![("task_id", s("T-docs")), ("assigned_agent_id", s("w2"))]));
-    w2.call(&mut log, "update_task_status", obj(vec![("task_id", s("T-docs")), ("status", s("in_progress"))]));
+    w1.call(
+        &mut log,
+        "update_task_status",
+        obj(vec![("task_id", s("T-api")), ("status", s("in_progress"))]),
+    );
+    w2.call(
+        &mut log,
+        "assign_task",
+        obj(vec![
+            ("task_id", s("T-docs")),
+            ("assigned_agent_id", s("w2")),
+        ]),
+    );
+    w2.call(
+        &mut log,
+        "update_task_status",
+        obj(vec![("task_id", s("T-docs")), ("status", s("in_progress"))]),
+    );
     let open = w2.call(&mut log, "get_available_tasks", obj(vec![]));
     assert!(ids(&open, "tasks").is_empty(), "{}", open.text);
 
     // File ownership: w1 locks the file; w2 is refused and told who holds it.
-    let locked = w1.call(&mut log, "acquire_lock", obj(vec![("document_path", s("src/api.rs")), ("agent_id", s("w1"))]));
+    let locked = w1.call(
+        &mut log,
+        "acquire_lock",
+        obj(vec![
+            ("document_path", s("src/api.rs")),
+            ("agent_id", s("w1")),
+        ]),
+    );
     assert_eq!(locked.value.get("acquired"), Some(&Value::Bool(true)));
-    let blocked = w2.call(&mut log, "acquire_lock", obj(vec![("document_path", s("src/api.rs")), ("agent_id", s("w2"))]));
+    let blocked = w2.call(
+        &mut log,
+        "acquire_lock",
+        obj(vec![
+            ("document_path", s("src/api.rs")),
+            ("agent_id", s("w2")),
+        ]),
+    );
     assert_eq!(blocked.value.get("acquired"), Some(&Value::Bool(false)));
-    assert_eq!(blocked.value.get("locked_by").and_then(Value::as_str), Some("w1"));
+    assert_eq!(
+        blocked.value.get("locked_by").and_then(Value::as_str),
+        Some("w1")
+    );
 
     // w1 finishes; the dependent task opens up for w2.
-    w1.call(&mut log, "notify_change", obj(vec![("document_path", s("src/api.rs")), ("change_type", s("modified")), ("agent_id", s("w1"))]));
-    w1.call(&mut log, "update_task_status", obj(vec![("task_id", s("T-api")), ("status", s("completed")), ("summary", s("retry with backoff, 3 tries"))]));
-    w1.call(&mut log, "release_lock", obj(vec![("document_path", s("src/api.rs")), ("agent_id", s("w1"))]));
-    let changes = w2.call(&mut log, "get_notifications", obj(vec![("exclude_agent", s("w2")), ("limit", json::i(5))]));
+    w1.call(
+        &mut log,
+        "notify_change",
+        obj(vec![
+            ("document_path", s("src/api.rs")),
+            ("change_type", s("modified")),
+            ("agent_id", s("w1")),
+        ]),
+    );
+    w1.call(
+        &mut log,
+        "update_task_status",
+        obj(vec![
+            ("task_id", s("T-api")),
+            ("status", s("completed")),
+            ("summary", s("retry with backoff, 3 tries")),
+        ]),
+    );
+    w1.call(
+        &mut log,
+        "release_lock",
+        obj(vec![
+            ("document_path", s("src/api.rs")),
+            ("agent_id", s("w1")),
+        ]),
+    );
+    let changes = w2.call(
+        &mut log,
+        "get_notifications",
+        obj(vec![("exclude_agent", s("w2")), ("limit", json::i(5))]),
+    );
     assert!(changes.text.contains("src/api.rs"));
     let open = w2.call(&mut log, "get_available_tasks", obj(vec![]));
     assert_eq!(ids(&open, "tasks"), vec!["T-tests".to_string()]);
-    w2.call(&mut log, "assign_task", obj(vec![("task_id", s("T-tests")), ("assigned_agent_id", s("w2"))]));
-    w2.call(&mut log, "update_task_status", obj(vec![("task_id", s("T-tests")), ("status", s("in_progress"))]));
-    let relocked = w2.call(&mut log, "acquire_lock", obj(vec![("document_path", s("src/api.rs")), ("agent_id", s("w2"))]));
+    w2.call(
+        &mut log,
+        "assign_task",
+        obj(vec![
+            ("task_id", s("T-tests")),
+            ("assigned_agent_id", s("w2")),
+        ]),
+    );
+    w2.call(
+        &mut log,
+        "update_task_status",
+        obj(vec![
+            ("task_id", s("T-tests")),
+            ("status", s("in_progress")),
+        ]),
+    );
+    let relocked = w2.call(
+        &mut log,
+        "acquire_lock",
+        obj(vec![
+            ("document_path", s("src/api.rs")),
+            ("agent_id", s("w2")),
+        ]),
+    );
     assert_eq!(relocked.value.get("acquired"), Some(&Value::Bool(true)));
 
     // Cross-process wait: the planner blocks on T-docs while w2 finishes it.
@@ -220,67 +359,181 @@ fn planner_and_two_workers_share_one_hub() {
             std::thread::sleep(std::time::Duration::from_millis(300));
             let mut late = Session::open("w2-late", &store, &project);
             let mut sink = Vec::new();
-            late.call(&mut sink, "update_task_status", obj(vec![("task_id", s("T-docs")), ("status", s("completed")), ("summary", s("README section"))]));
+            late.call(
+                &mut sink,
+                "update_task_status",
+                obj(vec![
+                    ("task_id", s("T-docs")),
+                    ("status", s("completed")),
+                    ("summary", s("README section")),
+                ]),
+            );
             late.close();
         })
     };
-    let waited = planner.call(&mut log, "wait_for_task", obj(vec![("task_id", s("T-docs")), ("timeout_s", json::f(10.0))]));
+    let waited = planner.call(
+        &mut log,
+        "wait_for_task",
+        obj(vec![("task_id", s("T-docs")), ("timeout_s", json::f(10.0))]),
+    );
     finisher.join().unwrap();
-    assert_eq!(waited.value.get("status").and_then(Value::as_str), Some("completed"), "{}", waited.text);
-    let waited_s = waited.value.get("waited_s").and_then(Value::as_f64).unwrap();
+    assert_eq!(
+        waited.value.get("status").and_then(Value::as_str),
+        Some("completed"),
+        "{}",
+        waited.text
+    );
+    let waited_s = waited
+        .value
+        .get("waited_s")
+        .and_then(Value::as_f64)
+        .unwrap();
     assert!(waited_s < 3.0, "woke after {waited_s}s");
 
     // Handoff: w1 hands src/api.rs to w2; w2 sees it in its inbox and acknowledges.
-    let handoff = w1.call(&mut log, "broadcast", obj(vec![
-        ("agent_id", s("w1")),
-        ("handoff_targets", json::arr(vec![s("w2")])),
-        ("document_path", s("src/api.rs")),
-    ]));
-    let handoff_id = handoff.value.get("handoff_id").and_then(Value::as_i64).unwrap();
-    let inbox = w2.call(&mut log, "manage_messages", obj(vec![("action", s("get")), ("agent_id", s("w2")), ("unread_only", json::b(true))]));
+    let handoff = w1.call(
+        &mut log,
+        "broadcast",
+        obj(vec![
+            ("agent_id", s("w1")),
+            ("handoff_targets", json::arr(vec![s("w2")])),
+            ("document_path", s("src/api.rs")),
+        ]),
+    );
+    let handoff_id = handoff
+        .value
+        .get("handoff_id")
+        .and_then(Value::as_i64)
+        .unwrap();
+    let inbox = w2.call(
+        &mut log,
+        "manage_messages",
+        obj(vec![
+            ("action", s("get")),
+            ("agent_id", s("w2")),
+            ("unread_only", json::b(true)),
+        ]),
+    );
     let payload = inbox
         .value
         .get("messages")
         .and_then(Value::as_array)
-        .and_then(|rows| rows.iter().find(|row| row.get("message_type").and_then(Value::as_str) == Some("handoff")))
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row.get("message_type").and_then(Value::as_str) == Some("handoff"))
+        })
         .and_then(|row| row.get("payload"))
         .cloned()
         .unwrap();
-    assert_eq!(payload.get("handoff_type").and_then(Value::as_str), Some("scope_transfer"));
-    assert_eq!(payload.get("handoff_id").and_then(Value::as_i64), Some(handoff_id));
-    let ack = w2.call(&mut log, "wait_for_handoff", obj(vec![("handoff_id", json::i(handoff_id)), ("mode", s("ack")), ("agent_id", s("w2"))]));
+    assert_eq!(
+        payload.get("handoff_type").and_then(Value::as_str),
+        Some("scope_transfer")
+    );
+    assert_eq!(
+        payload.get("handoff_id").and_then(Value::as_i64),
+        Some(handoff_id)
+    );
+    let ack = w2.call(
+        &mut log,
+        "wait_for_handoff",
+        obj(vec![
+            ("handoff_id", json::i(handoff_id)),
+            ("mode", s("ack")),
+            ("agent_id", s("w2")),
+        ]),
+    );
     assert!(!ack.is_error, "{}", ack.text);
-    let done = w1.call(&mut log, "wait_for_handoff", obj(vec![("handoff_id", json::i(handoff_id)), ("mode", s("complete"))]));
+    let done = w1.call(
+        &mut log,
+        "wait_for_handoff",
+        obj(vec![
+            ("handoff_id", json::i(handoff_id)),
+            ("mode", s("complete")),
+        ]),
+    );
     assert!(!done.is_error, "{}", done.text);
 
     // Messages: the planner asks w1 for a review note; w1 reads and clears it.
-    planner.call(&mut log, "send_message", obj(vec![
-        ("from_agent_id", s("planner")),
-        ("to_agent_id", s("w1")),
-        ("message_type", s("review")),
-        ("payload", obj(vec![("task", s("T-api")), ("ask", s("note the retry limits"))])),
-    ]));
-    let unread = w1.call(&mut log, "manage_messages", obj(vec![("action", s("get")), ("agent_id", s("w1")), ("unread_only", json::b(true))]));
+    planner.call(
+        &mut log,
+        "send_message",
+        obj(vec![
+            ("from_agent_id", s("planner")),
+            ("to_agent_id", s("w1")),
+            ("message_type", s("review")),
+            (
+                "payload",
+                obj(vec![
+                    ("task", s("T-api")),
+                    ("ask", s("note the retry limits")),
+                ]),
+            ),
+        ]),
+    );
+    let unread = w1.call(
+        &mut log,
+        "manage_messages",
+        obj(vec![
+            ("action", s("get")),
+            ("agent_id", s("w1")),
+            ("unread_only", json::b(true)),
+        ]),
+    );
     assert_eq!(unread.value.get("count").and_then(Value::as_i64), Some(1));
-    w1.call(&mut log, "manage_messages", obj(vec![("action", s("mark_read")), ("agent_id", s("w1"))]));
+    w1.call(
+        &mut log,
+        "manage_messages",
+        obj(vec![("action", s("mark_read")), ("agent_id", s("w1"))]),
+    );
 
     // Errors an agent can act on.
-    let dup = planner.call(&mut log, "create_task", obj(vec![("task_id", s("T-api")), ("parent_agent_id", s("planner")), ("description", s("again"))]));
+    let dup = planner.call(
+        &mut log,
+        "create_task",
+        obj(vec![
+            ("task_id", s("T-api")),
+            ("parent_agent_id", s("planner")),
+            ("description", s("again")),
+        ]),
+    );
     assert!(dup.is_error && dup.text.contains("T-api already exists"));
     let missing = planner.call(&mut log, "assign_task", obj(vec![("task_id", s("T-api"))]));
-    assert!(missing.is_error && missing.text.contains("assigned_agent_id"), "{}", missing.text);
+    assert!(
+        missing.is_error && missing.text.contains("assigned_agent_id"),
+        "{}",
+        missing.text
+    );
 
     // The board, compact and full.
     let who = planner.call(&mut log, "who", obj(vec![]));
     assert!(who.text.contains("w2"));
     let status = planner.call(&mut log, "status", obj(vec![]));
-    assert_eq!(status.value.get("registered_agents").and_then(Value::as_i64), Some(3));
-    let tree = planner.call(&mut log, "get_agent_tree", obj(vec![("agent_id", s("planner"))]));
+    assert_eq!(
+        status
+            .value
+            .get("registered_agents")
+            .and_then(Value::as_i64),
+        Some(3)
+    );
+    let tree = planner.call(
+        &mut log,
+        "get_agent_tree",
+        obj(vec![("agent_id", s("planner"))]),
+    );
     assert!(tree.text.contains("w1") && tree.text.contains("w2"));
 
     // Leaving releases the leaver's locks.
-    let gone = w2.call(&mut log, "deregister_agent", obj(vec![("agent_id", s("w2"))]));
-    assert_eq!(gone.value.get("locks_released").and_then(Value::as_i64), Some(1), "{}", gone.text);
+    let gone = w2.call(
+        &mut log,
+        "deregister_agent",
+        obj(vec![("agent_id", s("w2"))]),
+    );
+    assert_eq!(
+        gone.value.get("locks_released").and_then(Value::as_i64),
+        Some(1),
+        "{}",
+        gone.text
+    );
 
     planner.close();
     w1.close();
@@ -297,16 +550,31 @@ fn planner_and_two_workers_share_one_hub() {
         }
     }
     println!("calls: {}", log.len());
-    println!("{:<28} {:>5} {:>10} {:>10} {:>11}", "tool", "calls", "median ms", "max ms", "max bytes");
+    println!(
+        "{:<28} {:>5} {:>10} {:>10} {:>11}",
+        "tool", "calls", "median ms", "max ms", "max bytes"
+    );
     for (tool, mut times, bytes) in by_tool {
         times.sort_by(|a, b| a.partial_cmp(b).unwrap());
         let median = times[times.len() / 2];
         let max = times[times.len() - 1];
-        println!("{tool:<28} {:>5} {median:>10.2} {max:>10.2} {bytes:>11}", times.len());
+        println!(
+            "{tool:<28} {:>5} {median:>10.2} {max:>10.2} {bytes:>11}",
+            times.len()
+        );
     }
-    let total: f64 = log.iter().filter(|row| row.tool != "wait_for_task").map(|row| row.millis).sum();
-    println!("total ms excluding the wait: {total:.1}; agents: {:?}", ["planner", "w1", "w2"]);
+    let total: f64 = log
+        .iter()
+        .filter(|row| row.tool != "wait_for_task")
+        .map(|row| row.millis)
+        .sum();
+    println!(
+        "total ms excluding the wait: {total:.1}; agents: {:?}",
+        ["planner", "w1", "w2"]
+    );
     let bytes: usize = log.iter().map(|row| row.bytes).sum();
     println!("total reply text bytes over {} calls: {bytes}", log.len());
-    assert!(log.iter().all(|row| ["planner", "w1", "w2"].contains(&row.agent)));
+    assert!(log
+        .iter()
+        .all(|row| ["planner", "w1", "w2"].contains(&row.agent)));
 }

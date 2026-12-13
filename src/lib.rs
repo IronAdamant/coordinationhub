@@ -26,6 +26,7 @@ pub mod sigillum_core;
 pub mod util;
 pub mod validate;
 pub mod waits;
+pub mod wave_cli;
 
 pub use engine::Engine;
 pub use json::Value;

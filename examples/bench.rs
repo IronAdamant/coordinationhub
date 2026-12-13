@@ -34,7 +34,12 @@ impl Server {
             .unwrap_or_else(|err| panic!("cannot start {command:?}: {err}"));
         let stdin = child.stdin.take().unwrap();
         let stdout = BufReader::new(child.stdout.take().unwrap());
-        Server { child, stdin, stdout, n: 0 }
+        Server {
+            child,
+            stdin,
+            stdout,
+            n: 0,
+        }
     }
 
     fn call(&mut self, method: &str, params: Option<Value>) {
@@ -58,7 +63,10 @@ impl Server {
     fn tool(&mut self, name: &str, arguments: Value) {
         self.call(
             "tools/call",
-            Some(json::obj(vec![("name", json::s(name)), ("arguments", arguments)])),
+            Some(json::obj(vec![
+                ("name", json::s(name)),
+                ("arguments", arguments),
+            ])),
         );
     }
 
@@ -68,7 +76,10 @@ impl Server {
             Some(json::obj(vec![
                 ("protocolVersion", json::s("2024-11-05")),
                 ("capabilities", json::obj(vec![])),
-                ("clientInfo", json::obj(vec![("name", json::s("bench")), ("version", json::s("0"))])),
+                (
+                    "clientInfo",
+                    json::obj(vec![("name", json::s("bench")), ("version", json::s("0"))]),
+                ),
             ])),
         );
     }
@@ -84,7 +95,10 @@ fn agent(id: &str) -> Value {
 }
 
 fn child(id: &str, parent: &str) -> Value {
-    json::obj(vec![("agent_id", json::s(id)), ("parent_id", json::s(parent))])
+    json::obj(vec![
+        ("agent_id", json::s(id)),
+        ("parent_id", json::s(parent)),
+    ])
 }
 
 type Work = fn(&mut Server, usize);
@@ -145,7 +159,10 @@ fn locks(server: &mut Server, loops: usize) {
     for n in 0..loops {
         server.tool(
             "acquire_lock",
-            json::obj(vec![("document_path", json::s(format!("f{n}.txt"))), ("agent_id", json::s("holder"))]),
+            json::obj(vec![
+                ("document_path", json::s(format!("f{n}.txt"))),
+                ("agent_id", json::s("holder")),
+            ]),
         );
     }
 }
@@ -186,14 +203,24 @@ fn read_baseline(path: &PathBuf) -> Baseline {
         }
         let mut parts = line.split_whitespace();
         let (Some(name), Some(value), None) = (parts.next(), parts.next(), parts.next()) else {
-            panic!("{}:{}: expected `name value`, got {line:?}", path.display(), n + 1);
+            panic!(
+                "{}:{}: expected `name value`, got {line:?}",
+                path.display(),
+                n + 1
+            );
         };
         if name == "loops" {
-            loops = Some(value.parse().unwrap_or_else(|_| panic!("{}:{}: loops must be a whole number", path.display(), n + 1)));
+            loops = Some(value.parse().unwrap_or_else(|_| {
+                panic!("{}:{}: loops must be a whole number", path.display(), n + 1)
+            }));
         } else {
-            let seconds: f64 = value
-                .parse()
-                .unwrap_or_else(|_| panic!("{}:{}: {name} must be a number of seconds", path.display(), n + 1));
+            let seconds: f64 = value.parse().unwrap_or_else(|_| {
+                panic!(
+                    "{}:{}: {name} must be a number of seconds",
+                    path.display(),
+                    n + 1
+                )
+            });
             rows.push((name.to_string(), seconds));
         }
     }
@@ -204,7 +231,10 @@ fn read_baseline(path: &PathBuf) -> Baseline {
 }
 
 fn env_usize(name: &str, default: usize) -> usize {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 fn main() {
@@ -220,7 +250,9 @@ fn main() {
         }
     }
     let binary = binary.unwrap_or_else(|| {
-        root.join("target").join("release").join(format!("coordinationhub{}", std::env::consts::EXE_SUFFIX))
+        root.join("target")
+            .join("release")
+            .join(format!("coordinationhub{}", std::env::consts::EXE_SUFFIX))
     });
     let baseline = read_baseline(&baseline_path);
     let loops = baseline.loops;
@@ -228,7 +260,10 @@ fn main() {
     let tmp = std::env::temp_dir().join(format!(
         "chub-bench-{}-{}",
         std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
     ));
     std::fs::create_dir_all(&tmp).unwrap();
     let mut rows: Vec<Value> = Vec::new();
@@ -250,9 +285,16 @@ fn main() {
             samples.push(once(command, loops, setup, work));
         }
         let seconds = median(samples);
-        let recorded = baseline.rows.iter().find(|(row, _)| *row == name).map(|(_, s)| *s);
+        let recorded = baseline
+            .rows
+            .iter()
+            .find(|(row, _)| *row == name)
+            .map(|(_, s)| *s);
         let Some(recorded) = recorded else {
-            panic!("{} has no row {name}; add the figure CI measured", baseline_path.display());
+            panic!(
+                "{} has no row {name}; add the figure CI measured",
+                baseline_path.display()
+            );
         };
         let limit = SLOWDOWN * recorded + SLACK_S;
         let within = seconds <= limit;

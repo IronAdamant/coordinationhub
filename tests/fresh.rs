@@ -49,7 +49,8 @@ fn emoji_survives_storage_and_a_second_process() {
     assert!(dumped.contains("\\ud83d\\udc19"), "{dumped}");
     let parsed = json::parse(&dumped).unwrap();
     assert_eq!(parsed.get("agent_id").and_then(Value::as_str), Some(agent));
-    let mut second = Engine::open(Some(&dir.join("store")), Some(&dir.join("proj")), "hub").unwrap();
+    let mut second =
+        Engine::open(Some(&dir.join("store")), Some(&dir.join("proj")), "hub").unwrap();
     let listed = call(
         &mut second,
         "list_agents",
@@ -71,8 +72,18 @@ fn emoji_survives_storage_and_a_second_process() {
 #[test]
 fn bare_area_blocks_a_file_under_it() {
     let (mut engine, _dir) = engine("area");
-    call(&mut engine, "register_agent", obj(vec![("agent_id", json::s("maple"))])).unwrap();
-    call(&mut engine, "register_agent", obj(vec![("agent_id", json::s("quartz"))])).unwrap();
+    call(
+        &mut engine,
+        "register_agent",
+        obj(vec![("agent_id", json::s("maple"))]),
+    )
+    .unwrap();
+    call(
+        &mut engine,
+        "register_agent",
+        obj(vec![("agent_id", json::s("quartz"))]),
+    )
+    .unwrap();
     let first = call(
         &mut engine,
         "who",
@@ -111,7 +122,12 @@ fn bare_area_blocks_a_file_under_it() {
 #[test]
 fn available_tasks_come_back_highest_priority_first() {
     let (mut engine, _dir) = engine("prio");
-    call(&mut engine, "register_agent", obj(vec![("agent_id", json::s("miller"))])).unwrap();
+    call(
+        &mut engine,
+        "register_agent",
+        obj(vec![("agent_id", json::s("miller"))]),
+    )
+    .unwrap();
     for (id, priority) in [("clay", 2_i64), ("glaze", 8), ("ash", 5)] {
         call(
             &mut engine,
@@ -153,7 +169,12 @@ fn available_tasks_come_back_highest_priority_first() {
 #[test]
 fn notification_wait_returns_existing_rows_newest_first() {
     let (mut engine, _dir) = engine("notes");
-    call(&mut engine, "register_agent", obj(vec![("agent_id", json::s("scribe"))])).unwrap();
+    call(
+        &mut engine,
+        "register_agent",
+        obj(vec![("agent_id", json::s("scribe"))]),
+    )
+    .unwrap();
     for name in ["alpha.md", "beta.md", "gamma.md"] {
         call(
             &mut engine,
@@ -175,7 +196,10 @@ fn notification_wait_returns_existing_rows_newest_first() {
         ]),
     )
     .unwrap();
-    assert_eq!(listed.get("timed_out").and_then(Value::as_bool), Some(false));
+    assert_eq!(
+        listed.get("timed_out").and_then(Value::as_bool),
+        Some(false)
+    );
     let paths: Vec<&str> = listed
         .get("notifications")
         .and_then(Value::as_array)
@@ -189,18 +213,25 @@ fn notification_wait_returns_existing_rows_newest_first() {
 #[test]
 fn handoff_keeps_the_path_that_was_given() {
     let (mut engine, _dir) = engine("path");
-    call(&mut engine, "register_agent", obj(vec![("agent_id", json::s("from"))])).unwrap();
-    call(&mut engine, "register_agent", obj(vec![("agent_id", json::s("into"))])).unwrap();
+    call(
+        &mut engine,
+        "register_agent",
+        obj(vec![("agent_id", json::s("from"))]),
+    )
+    .unwrap();
+    call(
+        &mut engine,
+        "register_agent",
+        obj(vec![("agent_id", json::s("into"))]),
+    )
+    .unwrap();
     let recorded = call(
         &mut engine,
         "broadcast",
         obj(vec![
             ("agent_id", json::s("from")),
             ("document_path", json::s("notes/rough.md")),
-            (
-                "handoff_targets",
-                json::arr(vec![json::s("into")]),
-            ),
+            ("handoff_targets", json::arr(vec![json::s("into")])),
         ]),
     )
     .unwrap();
@@ -235,7 +266,10 @@ fn redaction_keeps_ordinary_words_and_removes_the_whole_token() {
         obj(vec![("agent_id", json::s("hub.cc.w1x2y3z4"))]),
     )
     .unwrap();
-    let task = status.get("current_task").and_then(Value::as_str).unwrap_or("");
+    let task = status
+        .get("current_task")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     assert!(task.contains("risk-free"), "{task}");
     assert!(!task.contains("abcdefghijklmnopqrstuvwxyz"), "{task}");
     assert!(task.contains("[REDACTED_API_KEY]"), "{task}");
@@ -246,7 +280,12 @@ fn redaction_keeps_ordinary_words_and_removes_the_whole_token() {
 #[test]
 fn live_assessment_names_the_trace_and_loads_a_graph() {
     let (mut engine, _dir) = engine("assess");
-    call(&mut engine, "register_agent", obj(vec![("agent_id", json::s("lead"))])).unwrap();
+    call(
+        &mut engine,
+        "register_agent",
+        obj(vec![("agent_id", json::s("lead"))]),
+    )
+    .unwrap();
     let report = call(
         &mut engine,
         "run_assessment",
@@ -256,7 +295,10 @@ fn live_assessment_names_the_trace_and_loads_a_graph() {
     let text = report.get("report").and_then(Value::as_str).unwrap_or("");
     assert!(text.contains("Graph Loaded:** True"), "{text}");
     assert!(text.contains("live_session"), "{text}");
-    assert!(text.contains("100.00%") || text.contains("handoff_latency: 100.00%"), "{text}");
+    assert!(
+        text.contains("100.00%") || text.contains("handoff_latency: 100.00%"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -279,12 +321,20 @@ fn lock_conflict_exits_four() {
     };
     assert!(run(&["register", "holder"]).status.success());
     assert!(run(&["register", "rival"]).status.success());
-    assert!(run(&["acquire-lock", "shared.txt", "holder"]).status.success());
+    assert!(run(&["acquire-lock", "shared.txt", "holder"])
+        .status
+        .success());
     let denied = run(&["acquire-lock", "shared.txt", "rival"]);
     assert_eq!(denied.status.code(), Some(4));
     let help = run(&["--help"]);
     let text = String::from_utf8_lossy(&help.stdout);
-    for name in ["validate-spec", "ha-dashboard", "cancel-spawn", "prune-notifications", "watch"] {
+    for name in [
+        "validate-spec",
+        "ha-dashboard",
+        "cancel-spawn",
+        "prune-notifications",
+        "watch",
+    ] {
         assert!(text.contains(name), "{name} missing from help");
     }
 }
@@ -297,7 +347,12 @@ fn events_require_a_token() {
     // Port 0: the system picks a free port and the banner names it.
     let server = http_server::HttpServer::start(
         "serve",
-        &["--storage-dir", &dir.to_string_lossy(), "--auth-token", "maple-token"],
+        &[
+            "--storage-dir",
+            &dir.to_string_lossy(),
+            "--auth-token",
+            "maple-token",
+        ],
         &[],
     );
     let text = server.get("/events", &[]);

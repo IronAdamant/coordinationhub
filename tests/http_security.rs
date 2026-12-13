@@ -67,7 +67,11 @@ fn reply(response: &str) -> Value {
 }
 
 fn error_of(response: &str) -> String {
-    reply(response).get("error").and_then(Value::as_str).unwrap_or("").to_string()
+    reply(response)
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 fn agents(server: &HttpServer, auth: &[&str]) -> Vec<String> {
@@ -96,9 +100,13 @@ fn the_host_header_must_name_this_server() {
     let server = api(&hub);
     let auth = bearer();
     for path in ["/", "/health", "/tools", "/api/dashboard-data", "/events"] {
-        let response = server.raw(format!("GET {path} HTTP/1.1\r\nHost: evil.example\r\n{auth}\r\n\r\n").as_bytes());
+        let response = server
+            .raw(format!("GET {path} HTTP/1.1\r\nHost: evil.example\r\n{auth}\r\n\r\n").as_bytes());
         assert_eq!(status(&response), 421, "{path}: {response}");
-        assert!(error_of(&response).contains("Host header \"evil.example\" does not name this server"), "{response}");
+        assert!(
+            error_of(&response).contains("Host header \"evil.example\" does not name this server"),
+            "{response}"
+        );
     }
     let call = r#"{"tool":"register_agent","arguments":{"agent_id":"rebound"}}"#;
     let response = server.raw(
@@ -111,18 +119,34 @@ fn the_host_header_must_name_this_server() {
     );
     assert_eq!(status(&response), 421, "{response}");
     // Wrong port, no port, no Host at all, two Hosts.
-    for host in [format!("Host: 127.0.0.1:{}\r\n", server.port + 1), "Host: 127.0.0.1\r\n".into(), String::new()] {
+    for host in [
+        format!("Host: 127.0.0.1:{}\r\n", server.port + 1),
+        "Host: 127.0.0.1\r\n".into(),
+        String::new(),
+    ] {
         let response = server.raw(format!("GET /health HTTP/1.1\r\n{host}\r\n").as_bytes());
         assert_eq!(status(&response), 421, "{host:?}: {response}");
     }
-    let twice = format!("GET /health HTTP/1.1\r\nHost: 127.0.0.1:{0}\r\nHost: evil.example:{0}\r\n\r\n", server.port);
+    let twice = format!(
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{0}\r\nHost: evil.example:{0}\r\n\r\n",
+        server.port
+    );
     assert_eq!(status(&server.raw(twice.as_bytes())), 400);
     // The names a local client uses are served.
     for host in ["127.0.0.1", "localhost", "LOCALHOST", "[::1]"] {
-        let response = server.raw(format!("GET /health HTTP/1.1\r\nHost: {host}:{}\r\n\r\n", server.port).as_bytes());
+        let response = server.raw(
+            format!(
+                "GET /health HTTP/1.1\r\nHost: {host}:{}\r\n\r\n",
+                server.port
+            )
+            .as_bytes(),
+        );
         assert_eq!(status(&response), 200, "{host}: {response}");
     }
-    assert!(agents(&server, &[&auth]).is_empty(), "a refused request ran");
+    assert!(
+        agents(&server, &[&auth]).is_empty(),
+        "a refused request ran"
+    );
 }
 
 /// A web page can send `text/plain` to another origin without asking
@@ -132,7 +156,12 @@ fn call_needs_a_json_content_type() {
     let hub = Hub::new("ctype");
     let server = open_api(&hub);
     let call = r#"{"tool":"register_agent","arguments":{"agent_id":"plain"}}"#;
-    for kind in ["Content-Type: text/plain\r\n", "Content-Type: application/x-www-form-urlencoded\r\n", "Content-Type: application/jsonx\r\n", ""] {
+    for kind in [
+        "Content-Type: text/plain\r\n",
+        "Content-Type: application/x-www-form-urlencoded\r\n",
+        "Content-Type: application/jsonx\r\n",
+        "",
+    ] {
         let response = server.raw(
             format!(
                 "POST /call HTTP/1.1\r\nHost: {}\r\n{kind}Content-Length: {}\r\n\r\n{call}",
@@ -142,10 +171,17 @@ fn call_needs_a_json_content_type() {
             .as_bytes(),
         );
         assert_eq!(status(&response), 415, "{kind:?}: {response}");
-        assert_eq!(error_of(&response), "POST /call needs Content-Type: application/json");
+        assert_eq!(
+            error_of(&response),
+            "POST /call needs Content-Type: application/json"
+        );
     }
     assert!(agents(&server, &[]).is_empty(), "a refused request ran");
-    for kind in ["application/json", "application/json; charset=utf-8", "Application/JSON"] {
+    for kind in [
+        "application/json",
+        "application/json; charset=utf-8",
+        "Application/JSON",
+    ] {
         let call = r#"{"tool":"status"}"#;
         let response = server.raw(
             format!(
@@ -164,12 +200,25 @@ fn a_request_from_another_origin_is_refused() {
     let hub = Hub::new("origin");
     let server = open_api(&hub);
     let call = r#"{"tool":"register_agent","arguments":{"agent_id":"crossed"}}"#;
-    for origin in ["http://evil.example", "https://evil.example", "null", "http://127.0.0.1", "http://127.0.0.1:1"] {
+    for origin in [
+        "http://evil.example",
+        "https://evil.example",
+        "null",
+        "http://127.0.0.1",
+        "http://127.0.0.1:1",
+    ] {
         let header = format!("Origin: {origin}");
         let response = server.call(call, &[&header]);
         assert_eq!(status(&response), 403, "{origin}: {response}");
-        assert!(error_of(&response).contains("cross-origin request refused"), "{response}");
-        assert_eq!(status(&server.get("/api/dashboard-data", &[&header])), 403, "{origin}");
+        assert!(
+            error_of(&response).contains("cross-origin request refused"),
+            "{response}"
+        );
+        assert_eq!(
+            status(&server.get("/api/dashboard-data", &[&header])),
+            403,
+            "{origin}"
+        );
         assert_eq!(status(&server.get("/", &[&header])), 403, "{origin}");
     }
     assert!(agents(&server, &[]).is_empty(), "a refused request ran");
@@ -195,15 +244,25 @@ fn no_auth_needs_a_loopback_host() {
     for host in ["0.0.0.0", "::", "192.0.2.7", "example.com"] {
         let mut args: Vec<&str> = dirs.iter().map(String::as_str).collect();
         args.extend(["--no-auth", "--host", host]);
-        let refused = HttpServer::try_start("serve", &args, &[]).err().expect("the server started");
-        assert!(refused.contains(&format!("--no-auth with --host {host}")), "{refused}");
+        let refused = HttpServer::try_start("serve", &args, &[])
+            .err()
+            .expect("the server started");
+        assert!(
+            refused.contains(&format!("--no-auth with --host {host}")),
+            "{refused}"
+        );
         assert!(refused.contains("loopback"), "{refused}");
     }
     // An empty or unusable token is refused as well.
-    for (token, why) in [("", "--auth-token is empty"), ("two words", "spaces or control characters")] {
+    for (token, why) in [
+        ("", "--auth-token is empty"),
+        ("two words", "spaces or control characters"),
+    ] {
         let mut args: Vec<&str> = dirs.iter().map(String::as_str).collect();
         args.extend(["--auth-token", token]);
-        let refused = HttpServer::try_start("serve", &args, &[]).err().expect("the server started");
+        let refused = HttpServer::try_start("serve", &args, &[])
+            .err()
+            .expect("the server started");
         assert!(refused.contains(why), "{refused}");
     }
     // Loopback with --no-auth still starts, with no warning.
@@ -226,11 +285,20 @@ fn a_non_loopback_host_with_auth_warns_once() {
     assert_eq!(status(&server.get("/tools", &[&auth])), 200);
     let warnings = server.stderr();
     assert_eq!(warnings.lines().count(), 1, "{warnings}");
-    assert!(warnings.starts_with("Warning: listening on 0.0.0.0, which is not a loopback address"), "{warnings}");
+    assert!(
+        warnings.starts_with("Warning: listening on 0.0.0.0, which is not a loopback address"),
+        "{warnings}"
+    );
     // The exact --host value is a valid Host; another name is not.
-    let exact = format!("GET /health HTTP/1.1\r\nHost: 0.0.0.0:{}\r\n\r\n", server.port);
+    let exact = format!(
+        "GET /health HTTP/1.1\r\nHost: 0.0.0.0:{}\r\n\r\n",
+        server.port
+    );
     assert_eq!(status(&server.raw(exact.as_bytes())), 200);
-    let other = format!("GET /health HTTP/1.1\r\nHost: evil.example:{}\r\n\r\n", server.port);
+    let other = format!(
+        "GET /health HTTP/1.1\r\nHost: evil.example:{}\r\n\r\n",
+        server.port
+    );
     assert_eq!(status(&server.raw(other.as_bytes())), 421);
 }
 
@@ -248,7 +316,10 @@ fn connections_are_capped() {
     let response = server.get("/health", &[]);
     assert_eq!(status(&response), 503, "{response}");
     assert!(response.contains("Retry-After: 1"), "{response}");
-    assert!(error_of(&response).contains("server busy: 3 connections are open"), "{response}");
+    assert!(
+        error_of(&response).contains("server busy: 3 connections are open"),
+        "{response}"
+    );
     // Closing one frees its slot.
     drop(idle);
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -280,7 +351,11 @@ fn slow_heads_give_their_slots_back_within_seconds() {
         })
         .collect();
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(status(&server.get("/health", &[])), 503, "the slots are not all held");
+    assert_eq!(
+        status(&server.get("/health", &[])),
+        503,
+        "the slots are not all held"
+    );
     // The slow sockets stay open and silent. The server lets go of them.
     loop {
         if status(&server.get("/health", &[])) == 200 {
@@ -293,7 +368,10 @@ fn slow_heads_give_their_slots_back_within_seconds() {
         );
         std::thread::sleep(Duration::from_millis(200));
     }
-    assert!(started.elapsed() >= Duration::from_secs(4), "the slots came back before the head deadline");
+    assert!(
+        started.elapsed() >= Duration::from_secs(4),
+        "the slots came back before the head deadline"
+    );
     // The dashboard page is served again too, and each slow socket was
     // told why it was dropped.
     assert_eq!(status(&server.get("/", &[])), 200);
@@ -301,7 +379,10 @@ fn slow_heads_give_their_slots_back_within_seconds() {
         let mut response = String::new();
         let _ = stream.read_to_string(&mut response);
         assert_eq!(status(&response), 408, "{response}");
-        assert!(error_of(&response).contains("did not arrive within 5 seconds"), "{response}");
+        assert!(
+            error_of(&response).contains("did not arrive within 5 seconds"),
+            "{response}"
+        );
     }
 }
 
@@ -321,7 +402,11 @@ fn a_head_with_bare_line_feeds_is_refused_at_once() {
         let response = server.raw(request.as_bytes());
         assert_eq!(status(&response), 400, "{request:?}: {response}");
         assert!(error_of(&response).contains("bare line feed"), "{response}");
-        assert!(started.elapsed() < Duration::from_secs(3), "{request:?} took {:?}", started.elapsed());
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{request:?} took {:?}",
+            started.elapsed()
+        );
     }
     // A line feed inside a body is not the head's business.
     let body = "{\"tool\":\"status\",\n\"arguments\":{}}";
@@ -350,7 +435,8 @@ fn bodies_are_read_as_bytes_to_their_exact_length() {
     let hub = Hub::new("bodies");
     let server = open_api(&hub);
     // A blank line inside the body.
-    let spaced = "{\"tool\":\"register_agent\",\r\n\r\n\"arguments\":{\"agent_id\":\"blank-line\"}}";
+    let spaced =
+        "{\"tool\":\"register_agent\",\r\n\r\n\"arguments\":{\"agent_id\":\"blank-line\"}}";
     let response = server.call(spaced, &[]);
     assert_eq!(status(&response), 200, "{response}");
     // A multi-byte character split across two writes, and the head too.
@@ -359,7 +445,12 @@ fn bodies_are_read_as_bytes_to_their_exact_length() {
     let head = post_head(&server, text.len());
     let cut = text.find('\u{1f419}').unwrap() + 2;
     let mut stream = server.connect();
-    for part in [&head.as_bytes()[..25], &head.as_bytes()[25..], &text.as_bytes()[..cut], &text.as_bytes()[cut..]] {
+    for part in [
+        &head.as_bytes()[..25],
+        &head.as_bytes()[25..],
+        &text.as_bytes()[..cut],
+        &text.as_bytes()[cut..],
+    ] {
         stream.write_all(part).unwrap();
         stream.flush().unwrap();
         std::thread::sleep(Duration::from_millis(120));
@@ -369,17 +460,29 @@ fn bodies_are_read_as_bytes_to_their_exact_length() {
     assert_eq!(status(&response), 200, "{response}");
     let registered = reply(&response);
     assert_eq!(
-        registered.get("result").and_then(|result| result.get("agent_id")).and_then(Value::as_str),
+        registered
+            .get("result")
+            .and_then(|result| result.get("agent_id"))
+            .and_then(Value::as_str),
         Some(name),
         "{response}"
     );
     // Close to the size cap, in one body.
-    let padded = format!(r#"{{"tool":"heartbeat",{}"arguments":{{"agent_id":"blank-line"}}}}"#, " ".repeat(900_000));
+    let padded = format!(
+        r#"{{"tool":"heartbeat",{}"arguments":{{"agent_id":"blank-line"}}}}"#,
+        " ".repeat(900_000)
+    );
     let response = server.call(&padded, &[]);
-    assert_eq!(status(&response), 200, "{}", &response[..response.len().min(300)]);
+    assert_eq!(
+        status(&response),
+        200,
+        "{}",
+        &response[..response.len().min(300)]
+    );
     // Bytes after Content-Length are not part of the body.
     let exact = r#"{"tool":"heartbeat","arguments":{"agent_id":"blank-line"}}"#;
-    let response = server.raw(format!("{}{exact}trailing junk", post_head(&server, exact.len())).as_bytes());
+    let response =
+        server.raw(format!("{}{exact}trailing junk", post_head(&server, exact.len())).as_bytes());
     assert_eq!(status(&response), 200, "{response}");
     let mut names = agents(&server, &[]);
     names.sort();
@@ -436,12 +539,17 @@ fn malformed_requests_get_a_status_that_says_why() {
     }
     // A body shorter than Content-Length, then the client stops sending.
     let mut stream = server.connect();
-    stream.write_all(format!("{}{{\"tool\":", post_head(&server, 500)).as_bytes()).unwrap();
+    stream
+        .write_all(format!("{}{{\"tool\":", post_head(&server, 500)).as_bytes())
+        .unwrap();
     stream.shutdown(Shutdown::Write).unwrap();
     let mut response = String::new();
     stream.read_to_string(&mut response).unwrap();
     assert_eq!(status(&response), 400, "{response}");
-    assert!(error_of(&response).contains("the body ended after 8 of the 500 bytes"), "{response}");
+    assert!(
+        error_of(&response).contains("the body ended after 8 of the 500 bytes"),
+        "{response}"
+    );
     // A body that is not UTF-8.
     let mut request = post_head(&server, 4).into_bytes();
     request.extend([b'"', 0xff, 0xfe, b'"']);
@@ -449,7 +557,10 @@ fn malformed_requests_get_a_status_that_says_why() {
     assert_eq!(status(&response), 400, "{response}");
     assert_eq!(error_of(&response), "the request body is not UTF-8");
     // A head past 64 KiB.
-    let huge = format!("GET /health HTTP/1.1\r\nHost: {host}\r\nX-Padding: {}\r\n\r\n", "a".repeat(70_000));
+    let huge = format!(
+        "GET /health HTTP/1.1\r\nHost: {host}\r\nX-Padding: {}\r\n\r\n",
+        "a".repeat(70_000)
+    );
     let response = server.raw(huge.as_bytes());
     assert_eq!(status(&response), 431, "{response}");
     // And after all of that the server still answers.
@@ -467,14 +578,23 @@ fn a_deeply_nested_call_is_a_400_and_the_server_lives() {
     let auth = bearer();
     for depth in [129, 10_000, 100_000] {
         let nested = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
-        let response = server.call(&format!(r#"{{"tool":"status","arguments":{{"x":{nested}}}}}"#), &[&auth]);
+        let response = server.call(
+            &format!(r#"{{"tool":"status","arguments":{{"x":{nested}}}}}"#),
+            &[&auth],
+        );
         assert_eq!(status(&response), 400, "depth {depth}: {response}");
-        assert!(error_of(&response).contains("nested deeper than 128 levels"), "{response}");
+        assert!(
+            error_of(&response).contains("nested deeper than 128 levels"),
+            "{response}"
+        );
         assert!(server.alive(), "the server died at depth {depth}");
     }
     // The deepest body that parses goes through the schema check and the
     // writers on a connection thread (a 2 MB stack).
-    let register = server.call(r#"{"tool":"register_agent","arguments":{"agent_id":"a"}}"#, &[&auth]);
+    let register = server.call(
+        r#"{"tool":"register_agent","arguments":{"agent_id":"a"}}"#,
+        &[&auth],
+    );
     assert_eq!(status(&register), 200);
     // body(1) > arguments(2) > payload: 125 objects (3 to 127), one array (128).
     let nested = format!("{}[]{}", r#"{"k":"#.repeat(125), "}".repeat(125));
@@ -482,20 +602,31 @@ fn a_deeply_nested_call_is_a_400_and_the_server_lives() {
         r#"{{"tool":"send_message","arguments":{{"from_agent_id":"a","to_agent_id":"a","message_type":"deep","payload":{nested}}}}}"#
     );
     let response = server.call(&deep, &[&auth]);
-    assert_eq!(status(&response), 200, "{}", &response[..response.len().min(400)]);
+    assert_eq!(
+        status(&response),
+        200,
+        "{}",
+        &response[..response.len().min(400)]
+    );
     // Numbers that are not finite are refused here too.
     let response = server.call(
         r#"{"tool":"acquire_lock","arguments":{"document_path":"x.txt","agent_id":"a","ttl":1e400}}"#,
         &[&auth],
     );
     assert_eq!(status(&response), 400, "{response}");
-    assert!(error_of(&response).contains("too large for a 64-bit float"), "{response}");
+    assert!(
+        error_of(&response).contains("too large for a 64-bit float"),
+        "{response}"
+    );
     let response = server.call(
         r#"{"tool":"acquire_lock","arguments":{"document_path":"x.txt","agent_id":"a","ttl":1e300}}"#,
         &[&auth],
     );
     assert_eq!(status(&response), 400, "{response}");
-    assert!(error_of(&response).contains("ttl must be a finite number between -1e15 and 1e15"), "{response}");
+    assert!(
+        error_of(&response).contains("ttl must be a finite number between -1e15 and 1e15"),
+        "{response}"
+    );
     assert!(server.alive());
 }
 
@@ -510,9 +641,20 @@ fn the_generated_token_is_random_and_required() {
     let (_second, other) = dashboard(&Hub::new("token-2"));
     for token in [&token, &other] {
         assert_eq!(token.len(), 32, "{token}");
-        assert!(token.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')), "{token}");
-        assert!(!token.ends_with("00000000"), "the tail of {token} is not random");
-        assert!(!token.starts_with("00000000"), "the head of {token} is not random");
+        assert!(
+            token
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
+            "{token}"
+        );
+        assert!(
+            !token.ends_with("00000000"),
+            "the tail of {token} is not random"
+        );
+        assert!(
+            !token.starts_with("00000000"),
+            "the head of {token} is not random"
+        );
     }
     assert_ne!(token, other);
     // Two tokens made in the same instant share no half (a clock would).
@@ -534,9 +676,16 @@ fn the_generated_token_is_random_and_required() {
             assert!(response.contains("WWW-Authenticate: Bearer"), "{response}");
         }
     }
-    for right in [format!("Authorization: Bearer {token}"), format!("authorization: bearer {token}")] {
+    for right in [
+        format!("Authorization: Bearer {token}"),
+        format!("authorization: bearer {token}"),
+    ] {
         assert_eq!(status(&first.get("/tools", &[&right])), 200, "{right}");
-        assert_eq!(status(&first.get("/api/dashboard-data", &[&right])), 200, "{right}");
+        assert_eq!(
+            status(&first.get("/api/dashboard-data", &[&right])),
+            200,
+            "{right}"
+        );
     }
     // /health stays open and says nothing secret.
     let health = first.get("/health", &[]);
@@ -555,11 +704,25 @@ fn the_page_never_holds_the_token() {
     let response = server.get("/", &[]);
     assert_eq!(status(&response), 200, "{response}");
     let page = body(&response).replace("\r\n", "\n");
-    assert!(page.starts_with("<!DOCTYPE html>\n<html lang=\"en\">"), "{}", &page[..page.len().min(80)]);
+    assert!(
+        page.starts_with("<!DOCTYPE html>\n<html lang=\"en\">"),
+        "{}",
+        &page[..page.len().min(80)]
+    );
     assert!(page.trim_end().ends_with("</html>"));
-    assert!(!response.contains(&token), "the page or its headers hold the token");
-    assert!(!page.contains("coordhub-token\" content"), "the token meta tag is back");
-    assert_eq!(page, PAGE.replace("\r\n", "\n"), "the page is served as it is in assets/");
+    assert!(
+        !response.contains(&token),
+        "the page or its headers hold the token"
+    );
+    assert!(
+        !page.contains("coordhub-token\" content"),
+        "the token meta tag is back"
+    );
+    assert_eq!(
+        page,
+        PAGE.replace("\r\n", "\n"),
+        "the page is served as it is in assets/"
+    );
     for header in [
         "Content-Type: text/html; charset=utf-8",
         "Content-Security-Policy: default-src 'none'",
@@ -569,17 +732,28 @@ fn the_page_never_holds_the_token() {
         "Cache-Control: no-store",
         "Referrer-Policy: no-referrer",
     ] {
-        assert!(response.contains(header), "missing {header}: {}", &response[..response.len().min(700)]);
+        assert!(
+            response.contains(header),
+            "missing {header}: {}",
+            &response[..response.len().min(700)]
+        );
     }
     // The banner gives the URL to open: the token is in the fragment.
-    let line = server.line_with("Dashboard: ", Duration::from_secs(5)).unwrap();
-    assert_eq!(line, format!("Dashboard: http://127.0.0.1:{}/#token={token}", server.port));
+    let line = server
+        .line_with("Dashboard: ", Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(
+        line,
+        format!("Dashboard: http://127.0.0.1:{}/#token={token}", server.port)
+    );
     // With --no-auth there is no token and no fragment.
     let dirs = dirs(&Hub::new("page-open"));
     let mut args: Vec<&str> = dirs.iter().map(String::as_str).collect();
     args.extend(["--no-browser", "--no-auth"]);
     let mut open = HttpServer::start("serve-sse", &args, &[]);
-    let line = open.line_with("Dashboard: ", Duration::from_secs(5)).unwrap();
+    let line = open
+        .line_with("Dashboard: ", Duration::from_secs(5))
+        .unwrap();
     assert_eq!(line, format!("Dashboard: http://127.0.0.1:{}/", open.port));
     assert_eq!(status(&open.get("/api/dashboard-data", &[])), 200);
 }
@@ -593,7 +767,13 @@ fn the_event_stream_sends_data_then_keepalives_then_changes() {
     let auth = format!("Authorization: Bearer {token}");
     let mut stream = server.connect();
     stream
-        .write_all(format!("GET /events HTTP/1.1\r\nHost: {}\r\n{auth}\r\n\r\n", server.host()).as_bytes())
+        .write_all(
+            format!(
+                "GET /events HTTP/1.1\r\nHost: {}\r\n{auth}\r\n\r\n",
+                server.host()
+            )
+            .as_bytes(),
+        )
         .unwrap();
     let mut reader = BufReader::new(stream);
     let mut read_until = |needle: &str| -> String {
@@ -616,7 +796,10 @@ fn the_event_stream_sends_data_then_keepalives_then_changes() {
     assert!(head.contains("Content-Type: text/event-stream"), "{head}");
     assert!(!head.contains("fresh-agent"));
     read_until(": keepalive");
-    let registered = server.call(r#"{"tool":"register_agent","arguments":{"agent_id":"fresh-agent"}}"#, &[&auth]);
+    let registered = server.call(
+        r#"{"tool":"register_agent","arguments":{"agent_id":"fresh-agent"}}"#,
+        &[&auth],
+    );
     assert_eq!(status(&registered), 200, "{registered}");
     let frame = read_until("fresh-agent");
     assert!(frame.contains("data: {"), "{frame}");
@@ -656,7 +839,10 @@ fn colours_after(marker: &str) -> Vec<String> {
             continue;
         }
         let value = rest.trim_start();
-        if value.starts_with('#') && value.len() >= 7 && value[1..7].bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if value.starts_with('#')
+            && value.len() >= 7
+            && value[1..7].bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
             let colour = value[..7].to_ascii_lowercase();
             if !found.contains(&colour) {
                 found.push(colour);
@@ -698,7 +884,10 @@ fn the_page_is_readable_and_labelled() {
         ("#94a3b8", "#1e212d"),
         ("#1a1d27", "#fbbf24"),
     ] {
-        assert!(PAGE.contains(colour) && PAGE.contains(surface), "{colour} on {surface} is not in the page");
+        assert!(
+            PAGE.contains(colour) && PAGE.contains(surface),
+            "{colour} on {surface} is not in the page"
+        );
         assert!(contrast(colour, surface) >= 4.5, "{colour} on {surface}");
     }
     // No font below 12 px, in CSS or in SVG attributes.
@@ -710,23 +899,44 @@ fn the_page_is_readable_and_labelled() {
             .chars()
             .take_while(|ch| ch.is_ascii_digit() || *ch == '.')
             .collect();
-        let size: f64 = digits.parse().unwrap_or_else(|_| panic!("font-size without a number: {}", &rest[..20]));
+        let size: f64 = digits
+            .parse()
+            .unwrap_or_else(|_| panic!("font-size without a number: {}", &rest[..20]));
         assert!(size >= 12.0, "a {size} px font");
     }
     // Landmarks and names.
     assert!(PAGE.contains("<main class=\"dashboard\">") && PAGE.contains("</main>"));
-    for label in ["aria-label=\"Zoom out\"", "aria-label=\"Fit tree to view\"", "aria-label=\"Zoom in\""] {
+    for label in [
+        "aria-label=\"Zoom out\"",
+        "aria-label=\"Fit tree to view\"",
+        "aria-label=\"Zoom in\"",
+    ] {
         assert_eq!(PAGE.matches(label).count(), 1, "{label}");
     }
     assert!(PAGE.contains("id=\"notice\" role=\"status\""));
     // One self-contained file: no scripts, styles, fonts or images from
     // anywhere else.
-    for outside in ["src=", "href=", "url(", "@import", "//cdn", "http://", "https://"] {
-        assert!(!PAGE.contains(outside), "the page loads something: {outside}");
+    for outside in [
+        "src=", "href=", "url(", "@import", "//cdn", "http://", "https://",
+    ] {
+        assert!(
+            !PAGE.contains(outside),
+            "the page loads something: {outside}"
+        );
     }
     // How it talks to the server.
-    assert!(!PAGE.contains("new EventSource"), "EventSource cannot send the token");
-    for needed in ["'Bearer ' + token", "sessionStorage", "replaceState", "getReader()", "/dashboard-data", "'/events'"] {
+    assert!(
+        !PAGE.contains("new EventSource"),
+        "EventSource cannot send the token"
+    );
+    for needed in [
+        "'Bearer ' + token",
+        "sessionStorage",
+        "replaceState",
+        "getReader()",
+        "/dashboard-data",
+        "'/events'",
+    ] {
         assert!(PAGE.contains(needed), "the page script lost {needed}");
     }
 }
@@ -736,15 +946,29 @@ fn the_page_is_readable_and_labelled() {
 fn node() -> Option<&'static str> {
     let out = Command::new("node").arg("--version").output().ok()?;
     let version = String::from_utf8_lossy(&out.stdout);
-    let major: u32 = version.trim().trim_start_matches('v').split('.').next()?.parse().ok()?;
+    let major: u32 = version
+        .trim()
+        .trim_start_matches('v')
+        .split('.')
+        .next()?
+        .parse()
+        .ok()?;
     (major >= 18).then_some("node")
 }
 
 /// Runs the page's own script (tests/common/dashboard_harness.js) against
 /// `server` and feeds each state snapshot to `check` until it says stop
 /// (true) or `seconds` pass. Returns whether `check` was satisfied.
-fn run_page(host: &str, fragment: &str, seconds: u32, mut check: impl FnMut(&Value) -> bool) -> bool {
-    let harness = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/dashboard_harness.js");
+fn run_page(
+    host: &str,
+    fragment: &str,
+    seconds: u32,
+    mut check: impl FnMut(&Value) -> bool,
+) -> bool {
+    let harness = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/common/dashboard_harness.js"
+    );
     let mut child = Command::new("node")
         .arg(harness)
         .arg(format!("http://{host}"))
@@ -782,7 +1006,11 @@ fn the_page_shows_data_with_auth_on() {
     }
     let hub = Hub::new("page-live");
     assert_eq!(hub.run(&["register", "pilot"]).code, 0);
-    assert_eq!(hub.run(&["create-task", "task-7", "pilot", "wire the dashboard"]).code, 0);
+    assert_eq!(
+        hub.run(&["create-task", "task-7", "pilot", "wire the dashboard"])
+            .code,
+        0
+    );
     let (mut server, token) = dashboard(&hub);
     let host = server.host();
 
@@ -792,16 +1020,35 @@ fn the_page_shows_data_with_auth_on() {
     let mut last = Value::Null;
     let live = run_page(&host, &fragment, 20, |snapshot| {
         last = snapshot.clone();
-        text_of(snapshot, "timestamp").contains("(live)") && text_of(snapshot, "tasks").contains("task-7")
+        text_of(snapshot, "timestamp").contains("(live)")
+            && text_of(snapshot, "tasks").contains("task-7")
     });
-    assert!(live, "the page never showed live data: {}", json::dumps(&last));
-    assert_eq!(last.get("noticeHidden"), Some(&json::b(true)), "{}", json::dumps(&last));
-    assert_eq!(text_of(&last, "hash"), "", "the token stayed in the address bar");
+    assert!(
+        live,
+        "the page never showed live data: {}",
+        json::dumps(&last)
+    );
+    assert_eq!(
+        last.get("noticeHidden"),
+        Some(&json::b(true)),
+        "{}",
+        json::dumps(&last)
+    );
+    assert_eq!(
+        text_of(&last, "hash"),
+        "",
+        "the token stayed in the address bar"
+    );
     assert_eq!(text_of(&last, "stored"), token);
     let requests = last.get("requests").and_then(Value::as_array).unwrap();
     assert!(!requests.is_empty());
     for request in requests {
-        assert_eq!(text_of(request, "authorization"), format!("Bearer {token}"), "{}", json::dumps(request));
+        assert_eq!(
+            text_of(request, "authorization"),
+            format!("Bearer {token}"),
+            "{}",
+            json::dumps(request)
+        );
     }
 
     // Opened without the token: no data, and a banner that says what to do.
@@ -811,16 +1058,25 @@ fn the_page_shows_data_with_auth_on() {
         text_of(snapshot, "notice").contains("needs its access token")
     });
     assert!(told, "no token banner: {}", json::dumps(&last));
-    assert!(text_of(&last, "notice").contains("serve-sse"), "{}", json::dumps(&last));
+    assert!(
+        text_of(&last, "notice").contains("serve-sse"),
+        "{}",
+        json::dumps(&last)
+    );
     assert_eq!(text_of(&last, "tasks"), "");
     assert_eq!(last.get("noticeHidden"), Some(&json::b(false)));
 
     // A wrong token is told apart from a missing one.
     let mut last = Value::Null;
-    let told = run_page(&host, "#token=0123456789abcdef0123456789abcdef", 20, |snapshot| {
-        last = snapshot.clone();
-        text_of(snapshot, "notice").contains("refused this page")
-    });
+    let told = run_page(
+        &host,
+        "#token=0123456789abcdef0123456789abcdef",
+        20,
+        |snapshot| {
+            last = snapshot.clone();
+            text_of(snapshot, "notice").contains("refused this page")
+        },
+    );
     assert!(told, "no refused-token banner: {}", json::dumps(&last));
 
     // The server goes away while the page is open: a visible banner with
@@ -837,8 +1093,15 @@ fn the_page_shows_data_with_auth_on() {
     });
     assert!(stale, "no stale banner: {}", json::dumps(&last));
     let notice = text_of(&last, "notice");
-    assert!(notice.contains("was last updated at") && notice.contains("may be out of date"), "{notice}");
-    assert!(text_of(&last, "timestamp").contains("(stale)"), "{}", json::dumps(&last));
+    assert!(
+        notice.contains("was last updated at") && notice.contains("may be out of date"),
+        "{notice}"
+    );
+    assert!(
+        text_of(&last, "timestamp").contains("(stale)"),
+        "{}",
+        json::dumps(&last)
+    );
     assert!(text_of(&last, "tasks").contains("task-7"));
 }
 
@@ -859,9 +1122,14 @@ fn the_page_shows_data_with_auth_off() {
     let mut last = Value::Null;
     let live = run_page(&server.host(), "", 20, |snapshot| {
         last = snapshot.clone();
-        text_of(snapshot, "timestamp").contains("(live)") && text_of(snapshot, "locks").contains("notes.md")
+        text_of(snapshot, "timestamp").contains("(live)")
+            && text_of(snapshot, "locks").contains("notes.md")
     });
-    assert!(live, "the page never showed live data: {}", json::dumps(&last));
+    assert!(
+        live,
+        "the page never showed live data: {}",
+        json::dumps(&last)
+    );
     assert_eq!(last.get("noticeHidden"), Some(&json::b(true)));
     for request in last.get("requests").and_then(Value::as_array).unwrap() {
         assert_eq!(request.get("authorization"), Some(&Value::Null));

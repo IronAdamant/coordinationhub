@@ -49,8 +49,18 @@ pub fn handle(engine: &mut Engine, event: &Value) -> Option<Value> {
     let prefix = vendor(event);
     match name {
         "SessionStart" => {
-            ensure_with(engine, &session_agent_with(prefix, session), None, None, prefix);
-            if agy { Some(json::obj(vec![])) } else { None }
+            ensure_with(
+                engine,
+                &session_agent_with(prefix, session),
+                None,
+                None,
+                prefix,
+            );
+            if agy {
+                Some(json::obj(vec![]))
+            } else {
+                None
+            }
         }
         "UserPromptSubmit" | "PreInvocation" => {
             let prompt = event
@@ -59,7 +69,11 @@ pub fn handle(engine: &mut Engine, event: &Value) -> Option<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or("");
             on_prompt_with(engine, prefix, session, prompt);
-            if agy { Some(json::obj(vec![])) } else { None }
+            if agy {
+                Some(json::obj(vec![]))
+            } else {
+                None
+            }
         }
         "PreToolUse" if is_write(tool) => on_pre_write(engine, event, session),
         "PreToolUse" if tool == "Agent" => {
@@ -73,15 +87,27 @@ pub fn handle(engine: &mut Engine, event: &Value) -> Option<Value> {
         "PreToolUse" if agy => Some(json::obj(vec![("decision", json::s("allow"))])),
         "PostToolUse" if is_write(tool) => {
             on_post_write(engine, event, session);
-            if agy { Some(json::obj(vec![])) } else { None }
+            if agy {
+                Some(json::obj(vec![]))
+            } else {
+                None
+            }
         }
         "PostToolUse" if tool == "mcp__stele-context__index" => {
             on_index(engine, event, session);
-            if agy { Some(json::obj(vec![])) } else { None }
+            if agy {
+                Some(json::obj(vec![]))
+            } else {
+                None
+            }
         }
         "PostToolUse" if tool == "mcp__trammel__claim_step" => {
             on_claim(engine, event, session);
-            if agy { Some(json::obj(vec![])) } else { None }
+            if agy {
+                Some(json::obj(vec![]))
+            } else {
+                None
+            }
         }
         "PostToolUse" if agy => Some(json::obj(vec![])),
         "Stop" if agy => Some(json::obj(vec![("decision", json::s("allow"))])),
@@ -130,7 +156,11 @@ fn written_path(event: &Value) -> Option<&str> {
     }
     let args = event.get("toolCall").and_then(|tc| tc.get("args"))?;
     for key in ["Path", "TargetFile", "path", "file_path", "target_file"] {
-        if let Some(p) = args.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+        if let Some(p) = args
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
             return Some(p);
         }
     }
@@ -179,7 +209,13 @@ fn subagent_type(event: &Value) -> String {
     // The type becomes part of an agent ID: one printable line, kept short.
     let kind: String = kind
         .chars()
-        .map(|ch| if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') { '_' } else { ch })
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
+                '_'
+            } else {
+                ch
+            }
+        })
         .take(64)
         .collect();
     if kind.is_empty() {
@@ -233,7 +269,10 @@ fn child_for_raw(engine: &mut Engine, session: &str, raw: &str, kind: &str) -> (
     }
     let child = next_child_id(engine, &parent, kind);
     let root = engine.project_root.clone();
-    let worktree = root.as_ref().map(|path| util::path_str(path)).unwrap_or_default();
+    let worktree = root
+        .as_ref()
+        .map(|path| util::path_str(path))
+        .unwrap_or_default();
     let url = std::env::var("COORDINATIONHUB_COORDINATION_URL")
         .unwrap_or_else(|_| "http://localhost:9877".into());
     let _ = act_identity::register(
@@ -411,7 +450,10 @@ fn on_pre_write(engine: &mut Engine, event: &Value, session: &str) -> Option<Val
 fn denied_reason(path: &str, result: &Value) -> String {
     let next = "Do not edit it now. Message the holder (send_message), wait for the lock (wait_for_locks, or acquire_lock with retry=true), or work on another file meanwhile.";
     if result.get("superseded").is_some() {
-        let why = result.get("error").and_then(Value::as_str).unwrap_or("paused: do not resume");
+        let why = result
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("paused: do not resume");
         return format!(
             "[CoordinationHub] {path}: {why}. The plan marks this area superseded; plan_get shows the plan. Work on what replaced it instead, or ask the lead agent."
         );
@@ -432,7 +474,10 @@ fn denied_reason(path: &str, result: &Value) -> String {
     let until = match result.get("expires_at").and_then(Value::as_f64) {
         Some(at) => {
             let left = (at - util::now()).max(0.0).round() as i64;
-            format!(" until {} (about {left} s from now, unless renewed)", util::local_stamp(at))
+            format!(
+                " until {} (about {left} s from now, unless renewed)",
+                util::local_stamp(at)
+            )
         }
         None => String::new(),
     };
@@ -467,7 +512,10 @@ fn on_post_write(engine: &mut Engine, event: &Value, session: &str) {
 }
 
 fn stash(engine: &mut Engine, event: &Value, session: &str) {
-    let tool_use = event.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
+    let tool_use = event
+        .get("tool_use_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let input = event.get("tool_input");
     let kind = input
         .and_then(|v| v.get("subagent_type"))
@@ -760,7 +808,9 @@ fn match_at(chars: &[char], index: usize, pattern: &Pattern) -> Option<(usize, &
         Pattern::ApiKey => class_token(chars, index, "sk-", 16, true, "[REDACTED_API_KEY]"),
         Pattern::Bearer => bearer_token(chars, index),
         Pattern::Ghp => class_token(chars, index, "ghp_", 20, false, "[REDACTED_GH_PAT]"),
-        Pattern::GithubPat => class_token(chars, index, "github_pat_", 20, false, "[REDACTED_GH_PAT]"),
+        Pattern::GithubPat => {
+            class_token(chars, index, "github_pat_", 20, false, "[REDACTED_GH_PAT]")
+        }
         Pattern::Akia => akia_token(chars, index),
         Pattern::Email => email_token(chars, index),
         Pattern::Hex => hex_token(chars, index),
@@ -802,7 +852,12 @@ fn class_char(ch: char, dashes: bool) -> bool {
 
 fn bearer_token(chars: &[char], index: usize) -> Option<(usize, &'static str)> {
     let word_b: Vec<char> = chars[index..].iter().take(6).copied().collect();
-    if word_b.len() < 6 || !word_b.iter().collect::<String>().eq_ignore_ascii_case("bearer") {
+    if word_b.len() < 6
+        || !word_b
+            .iter()
+            .collect::<String>()
+            .eq_ignore_ascii_case("bearer")
+    {
         return None;
     }
     let mut end = index + 6;
@@ -813,7 +868,9 @@ fn bearer_token(chars: &[char], index: usize) -> Option<(usize, &'static str)> {
         end += 1;
     }
     let token = end;
-    while end < chars.len() && (chars[end].is_ascii_alphanumeric() || matches!(chars[end], '.' | '_' | '-')) {
+    while end < chars.len()
+        && (chars[end].is_ascii_alphanumeric() || matches!(chars[end], '.' | '_' | '-'))
+    {
         end += 1;
     }
     while end > token && !word(chars[end - 1]) {
@@ -846,10 +903,16 @@ fn akia_token(chars: &[char], index: usize) -> Option<(usize, &'static str)> {
 
 fn email_token(chars: &[char], index: usize) -> Option<(usize, &'static str)> {
     let mut end = index;
-    if !chars.get(end).map(|ch| ch.is_ascii_alphanumeric()).unwrap_or(false) {
+    if !chars
+        .get(end)
+        .map(|ch| ch.is_ascii_alphanumeric())
+        .unwrap_or(false)
+    {
         return None;
     }
-    while end < chars.len() && (chars[end].is_ascii_alphanumeric() || matches!(chars[end], '.' | '_' | '%' | '+' | '-')) {
+    while end < chars.len()
+        && (chars[end].is_ascii_alphanumeric() || matches!(chars[end], '.' | '_' | '%' | '+' | '-'))
+    {
         end += 1;
     }
     if end >= chars.len() || chars[end] != '@' {
@@ -859,7 +922,9 @@ fn email_token(chars: &[char], index: usize) -> Option<(usize, &'static str)> {
     end += 1;
     let domain = end;
     let mut dots = 0;
-    while end < chars.len() && (chars[end].is_ascii_alphanumeric() || chars[end] == '.' || chars[end] == '-') {
+    while end < chars.len()
+        && (chars[end].is_ascii_alphanumeric() || chars[end] == '.' || chars[end] == '-')
+    {
         if chars[end] == '.' {
             dots += 1;
         }
@@ -868,7 +933,10 @@ fn email_token(chars: &[char], index: usize) -> Option<(usize, &'static str)> {
     if dots < 1 || end == domain {
         return None;
     }
-    let tld_start = chars[..end].iter().rposition(|ch| *ch == '.').unwrap_or(end);
+    let tld_start = chars[..end]
+        .iter()
+        .rposition(|ch| *ch == '.')
+        .unwrap_or(end);
     let tld: String = chars[tld_start + 1..end].iter().collect();
     if tld.len() < 2 || !tld.chars().all(|ch| ch.is_ascii_alphabetic()) {
         return None;

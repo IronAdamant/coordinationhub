@@ -47,10 +47,14 @@ fn rglob(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let entries: Vec<PathBuf> = entries.filter_map(|entry| entry.ok().map(|e| e.path())).collect();
+    let entries: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .collect();
     out.extend(entries.iter().cloned());
     for entry in entries {
-        let is_dir = std::fs::symlink_metadata(&entry).map(|m| m.is_dir()).unwrap_or(false);
+        let is_dir = std::fs::symlink_metadata(&entry)
+            .map(|m| m.is_dir())
+            .unwrap_or(false);
         if is_dir {
             rglob(&entry, out);
         }
@@ -58,7 +62,10 @@ fn rglob(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn main() {
-    let root = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let root = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     let mut failed: Vec<String> = Vec::new();
     for top in ["src", "tests"] {
         let mut paths = Vec::new();
@@ -67,7 +74,11 @@ fn main() {
             let suffix = path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .and_then(|name| name.rfind('.').filter(|at| *at > 0 && *at + 1 < name.len()).map(|at| name[at..].to_string()))
+                .and_then(|name| {
+                    name.rfind('.')
+                        .filter(|at| *at > 0 && *at + 1 < name.len())
+                        .map(|at| name[at..].to_string())
+                })
                 .unwrap_or_default();
             if !suffix.is_empty() && ![".rs", ".py", ".md"].contains(&suffix.as_str()) {
                 continue;

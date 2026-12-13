@@ -24,12 +24,17 @@ impl HttpServer {
     /// Starts `coordinationhub <command> --port 0 <args>` and waits for the
     /// banner line that names the port.
     pub fn start(command: &str, args: &[&str], env: &[(&str, &str)]) -> HttpServer {
-        Self::try_start(command, args, env).unwrap_or_else(|err| panic!("server did not start: {err}"))
+        Self::try_start(command, args, env)
+            .unwrap_or_else(|err| panic!("server did not start: {err}"))
     }
 
     /// As `start`, but a server that exits before its banner is an `Err`
     /// holding what it wrote to stderr.
-    pub fn try_start(command: &str, args: &[&str], env: &[(&str, &str)]) -> Result<HttpServer, String> {
+    pub fn try_start(
+        command: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> Result<HttpServer, String> {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_coordinationhub"));
         cmd.arg(command)
             .args(["--port", "0"])
@@ -65,7 +70,13 @@ impl HttpServer {
                 text.push('\n');
             }
         });
-        let mut server = HttpServer { child, port: 0, lines, seen: Vec::new(), errors };
+        let mut server = HttpServer {
+            child,
+            port: 0,
+            lines,
+            seen: Vec::new(),
+            errors,
+        };
         match server.line_with("Starting ", Duration::from_secs(30)) {
             Some(line) => {
                 let digits: String = line
@@ -75,7 +86,9 @@ impl HttpServer {
                     .chars()
                     .take_while(char::is_ascii_digit)
                     .collect();
-                server.port = digits.parse().map_err(|_| format!("no port in banner line: {line}"))?;
+                server.port = digits
+                    .parse()
+                    .map_err(|_| format!("no port in banner line: {line}"))?;
                 Ok(server)
             }
             None => {
@@ -120,8 +133,11 @@ impl HttpServer {
     }
 
     pub fn connect(&self) -> TcpStream {
-        let stream = TcpStream::connect(("127.0.0.1", self.port)).expect("connect to the test server");
-        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let stream =
+            TcpStream::connect(("127.0.0.1", self.port)).expect("connect to the test server");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
         stream
     }
 
@@ -186,5 +202,8 @@ pub fn status(response: &str) -> u16 {
 
 /// The body of a raw HTTP response.
 pub fn body(response: &str) -> &str {
-    response.split_once("\r\n\r\n").map(|(_, body)| body).unwrap_or("")
+    response
+        .split_once("\r\n\r\n")
+        .map(|(_, body)| body)
+        .unwrap_or("")
 }

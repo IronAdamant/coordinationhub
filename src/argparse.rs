@@ -348,7 +348,10 @@ impl Parser {
         let mut positionals = self.positionals();
         let mut extras: Vec<String> = Vec::new();
         let mut start_index = 0usize;
-        let max_option_index = option_indices.last().map(|(index, _)| *index as isize).unwrap_or(-1);
+        let max_option_index = option_indices
+            .last()
+            .map(|(index, _)| *index as isize)
+            .unwrap_or(-1);
         while (start_index as isize) <= max_option_index {
             let next_option = option_indices
                 .iter()
@@ -370,7 +373,10 @@ impl Parser {
                 }
                 start_index = end;
             }
-            if !option_indices.iter().any(|(index, _)| *index == start_index) {
+            if !option_indices
+                .iter()
+                .any(|(index, _)| *index == start_index)
+            {
                 extras.extend(arg_strings[start_index..next_option].iter().cloned());
                 start_index = next_option;
             }
@@ -379,13 +385,29 @@ impl Parser {
                 .find(|(index, _)| *index == start_index)
                 .expect("option index")
                 .1;
-            start_index = self.consume_optional(start_index, tuples, arg_strings, &pattern, &mut extras, &mut seen, state)?;
+            start_index = self.consume_optional(
+                start_index,
+                tuples,
+                arg_strings,
+                &pattern,
+                &mut extras,
+                &mut seen,
+                state,
+            )?;
         }
-        let stop = self.consume_positionals(start_index, arg_strings, &pattern, &mut positionals, &mut seen, state)?;
+        let stop = self.consume_positionals(
+            start_index,
+            arg_strings,
+            &pattern,
+            &mut positionals,
+            &mut seen,
+            state,
+        )?;
         extras.extend(arg_strings[stop..].iter().cloned());
         let mut required = Vec::new();
         for arg in self.args {
-            if !seen.contains(&(arg as *const Arg)) && (arg.required || is_required_positional(arg)) {
+            if !seen.contains(&(arg as *const Arg)) && (arg.required || is_required_positional(arg))
+            {
                 required.push(action_name(arg));
             }
         }
@@ -436,7 +458,9 @@ impl Parser {
                 let count = match_argument(arg, b"A").map_err(Stop::Error)?;
                 let second = option_string.chars().nth(1);
                 if count == 0 && second != Some('-') && !explicit_arg.is_empty() {
-                    if sep.as_deref().is_some_and(|s| !s.is_empty()) || explicit_arg.starts_with('-') {
+                    if sep.as_deref().is_some_and(|s| !s.is_empty())
+                        || explicit_arg.starts_with('-')
+                    {
                         return Err(Stop::Error(format!(
                             "argument {}: ignored explicit argument {}",
                             action_name(arg),
@@ -479,9 +503,14 @@ impl Parser {
                 }
             } else {
                 let start = start_index + 1;
-                let count = match_argument(arg, &pattern[start.min(pattern.len())..]).map_err(Stop::Error)?;
+                let count = match_argument(arg, &pattern[start.min(pattern.len())..])
+                    .map_err(Stop::Error)?;
                 stop = start + count;
-                taken.push((arg, arg_strings[start..stop].to_vec(), option_string.clone()));
+                taken.push((
+                    arg,
+                    arg_strings[start..stop].to_vec(),
+                    option_string.clone(),
+                ));
                 break;
             }
         }
@@ -728,7 +757,12 @@ fn positional_lengths(positional: &Positional, pattern: &[u8], pos: usize) -> Ve
     }
 }
 
-fn match_sequence(positionals: &[Positional], pattern: &[u8], pos: usize, out: &mut Vec<usize>) -> bool {
+fn match_sequence(
+    positionals: &[Positional],
+    pattern: &[u8],
+    pos: usize,
+    out: &mut Vec<usize>,
+) -> bool {
     let Some((first, rest)) = positionals.split_first() else {
         return true;
     };
@@ -879,10 +913,18 @@ pub fn py_float_repr(value: f64) -> String {
         return "nan".into();
     }
     if value.is_infinite() {
-        return if value > 0.0 { "inf".into() } else { "-inf".into() };
+        return if value > 0.0 {
+            "inf".into()
+        } else {
+            "-inf".into()
+        };
     }
     if value == 0.0 {
-        return if value.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
+        return if value.is_sign_negative() {
+            "-0.0".into()
+        } else {
+            "0.0".into()
+        };
     }
     let (digits, exponent) = shortest_digits(value.abs());
     let sign = if value < 0.0 { "-" } else { "" };
@@ -999,7 +1041,11 @@ fn py_printable(ch: char) -> bool {
 
 /// `repr(str)`.
 pub fn py_repr(text: &str) -> String {
-    let quote = if text.contains('\'') && !text.contains('"') { '"' } else { '\'' };
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
     let mut out = String::with_capacity(text.len() + 2);
     out.push(quote);
     for ch in text.chars() {
@@ -1065,7 +1111,10 @@ fn stdout_columns() -> Option<i64> {
     }
     unsafe extern "system" {
         fn GetStdHandle(which: u32) -> *mut std::ffi::c_void;
-        fn GetConsoleScreenBufferInfo(handle: *mut std::ffi::c_void, info: *mut ScreenBufferInfo) -> i32;
+        fn GetConsoleScreenBufferInfo(
+            handle: *mut std::ffi::c_void,
+            info: *mut ScreenBufferInfo,
+        ) -> i32;
     }
     const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
     let handle = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) };
@@ -1076,14 +1125,33 @@ fn stdout_columns() -> Option<i64> {
         size: Coord { x: 0, y: 0 },
         cursor: Coord { x: 0, y: 0 },
         attributes: 0,
-        window: SmallRect { left: 0, top: 0, right: 0, bottom: 0 },
+        window: SmallRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        },
         max_size: Coord { x: 0, y: 0 },
     };
     if unsafe { GetConsoleScreenBufferInfo(handle, &mut info) } == 0 {
         return None;
     }
-    let _ = (&info.size, &info.cursor, info.attributes, info.window.top, info.window.bottom, &info.max_size);
-    let _ = (info.size.x, info.size.y, info.cursor.x, info.cursor.y, info.max_size.x, info.max_size.y);
+    let _ = (
+        &info.size,
+        &info.cursor,
+        info.attributes,
+        info.window.top,
+        info.window.bottom,
+        &info.max_size,
+    );
+    let _ = (
+        info.size.x,
+        info.size.y,
+        info.cursor.x,
+        info.cursor.y,
+        info.max_size.x,
+        info.max_size.y,
+    );
     Some(i64::from(info.window.right) - i64::from(info.window.left) + 1)
 }
 
@@ -1096,14 +1164,33 @@ fn stdout_columns() -> Option<i64> {
         xpixel: u16,
         ypixel: u16,
     }
-    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly"))]
+    #[cfg(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    ))]
     const TIOCGWINSZ: std::ffi::c_ulong = 0x4008_7468;
-    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "freebsd", target_os = "netbsd", target_os = "openbsd", target_os = "dragonfly")))]
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+        target_os = "dragonfly"
+    )))]
     const TIOCGWINSZ: std::ffi::c_ulong = 0x5413;
     unsafe extern "C" {
         fn ioctl(fd: i32, request: std::ffi::c_ulong, ...) -> i32;
     }
-    let mut size = WinSize { rows: 0, cols: 0, xpixel: 0, ypixel: 0 };
+    let mut size = WinSize {
+        rows: 0,
+        cols: 0,
+        xpixel: 0,
+        ypixel: 0,
+    };
     if unsafe { ioctl(1, TIOCGWINSZ, &mut size as *mut WinSize) } != 0 {
         return None;
     }
@@ -1200,8 +1287,16 @@ struct UsageParts {
 
 fn command_usage_parts(args: &[Arg]) -> UsageParts {
     UsageParts {
-        optionals: args.iter().filter(|arg| !arg.flags.is_empty()).map(usage_part).collect(),
-        positionals: args.iter().filter(|arg| arg.flags.is_empty()).map(usage_part).collect(),
+        optionals: args
+            .iter()
+            .filter(|arg| !arg.flags.is_empty())
+            .map(usage_part)
+            .collect(),
+        positionals: args
+            .iter()
+            .filter(|arg| arg.flags.is_empty())
+            .map(usage_part)
+            .collect(),
     }
 }
 
@@ -1218,7 +1313,9 @@ fn subcommand_metavar() -> String {
 
 fn top_usage_parts() -> UsageParts {
     let mut parts = command_usage_parts(cli_catalog::TOP_ARGS);
-    parts.positionals.push(format!("{} ...", subcommand_metavar()));
+    parts
+        .positionals
+        .push(format!("{} ...", subcommand_metavar()));
     parts
 }
 
@@ -1270,7 +1367,11 @@ fn clean_usage(text: &str) -> String {
 /// `re.findall(r'\(.*?\)+(?=\s|$)|\[.*?\]+(?=\s|$)|\S+', text)`.
 fn usage_split(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
-    let boundary = |at: usize| at >= chars.len() || chars[at].is_whitespace() || (at + 1 == chars.len() && chars[at] == '\n');
+    let boundary = |at: usize| {
+        at >= chars.len()
+            || chars[at].is_whitespace()
+            || (at + 1 == chars.len() && chars[at] == '\n')
+    };
     let mut out = Vec::new();
     let mut index = 0;
     while index < chars.len() {
@@ -1348,7 +1449,12 @@ fn usage_block(parts: &UsageParts, prog: &str, layout: &Layout) -> String {
     let prefix = "usage: ";
     let opt_usage = clean_usage(&parts.optionals.join(" "));
     let pos_usage = clean_usage(&parts.positionals.join(" "));
-    let all: Vec<String> = parts.optionals.iter().chain(parts.positionals.iter()).cloned().collect();
+    let all: Vec<String> = parts
+        .optionals
+        .iter()
+        .chain(parts.positionals.iter())
+        .cloned()
+        .collect();
     let action_usage = clean_usage(&all.join(" "));
     let mut usage = [prog.to_string(), action_usage]
         .into_iter()
@@ -1359,34 +1465,36 @@ fn usage_block(parts: &UsageParts, prog: &str, layout: &Layout) -> String {
     if char_len(prefix) + char_len(&usage) > text_width {
         let opt_parts = usage_split(&opt_usage);
         let pos_parts = usage_split(&pos_usage);
-        let lines: Vec<String> = if (char_len(prefix) + char_len(prog)) as f64 <= 0.75 * text_width as f64 {
-            let indent = " ".repeat((char_len(prefix) + char_len(prog) + 1) as usize);
-            if !opt_parts.is_empty() {
-                let mut first = vec![prog.to_string()];
-                first.extend(opt_parts.iter().cloned());
-                let mut lines = get_lines(&first, &indent, Some(prefix), text_width);
-                lines.extend(get_lines(&pos_parts, &indent, None, text_width));
-                lines
-            } else if !pos_parts.is_empty() {
-                let mut first = vec![prog.to_string()];
-                first.extend(pos_parts.iter().cloned());
-                get_lines(&first, &indent, Some(prefix), text_width)
+        let lines: Vec<String> =
+            if (char_len(prefix) + char_len(prog)) as f64 <= 0.75 * text_width as f64 {
+                let indent = " ".repeat((char_len(prefix) + char_len(prog) + 1) as usize);
+                if !opt_parts.is_empty() {
+                    let mut first = vec![prog.to_string()];
+                    first.extend(opt_parts.iter().cloned());
+                    let mut lines = get_lines(&first, &indent, Some(prefix), text_width);
+                    lines.extend(get_lines(&pos_parts, &indent, None, text_width));
+                    lines
+                } else if !pos_parts.is_empty() {
+                    let mut first = vec![prog.to_string()];
+                    first.extend(pos_parts.iter().cloned());
+                    get_lines(&first, &indent, Some(prefix), text_width)
+                } else {
+                    vec![prog.to_string()]
+                }
             } else {
-                vec![prog.to_string()]
-            }
-        } else {
-            let indent = " ".repeat(char_len(prefix) as usize);
-            let all_parts: Vec<String> = opt_parts.iter().chain(pos_parts.iter()).cloned().collect();
-            let mut lines = get_lines(&all_parts, &indent, None, text_width);
-            if lines.len() > 1 {
-                lines = Vec::new();
-                lines.extend(get_lines(&opt_parts, &indent, None, text_width));
-                lines.extend(get_lines(&pos_parts, &indent, None, text_width));
-            }
-            let mut out = vec![prog.to_string()];
-            out.extend(lines);
-            out
-        };
+                let indent = " ".repeat(char_len(prefix) as usize);
+                let all_parts: Vec<String> =
+                    opt_parts.iter().chain(pos_parts.iter()).cloned().collect();
+                let mut lines = get_lines(&all_parts, &indent, None, text_width);
+                if lines.len() > 1 {
+                    lines = Vec::new();
+                    lines.extend(get_lines(&opt_parts, &indent, None, text_width));
+                    lines.extend(get_lines(&pos_parts, &indent, None, text_width));
+                }
+                let mut out = vec![prog.to_string()];
+                out.extend(lines);
+                out
+            };
         usage = lines.join("\n");
     }
     format!("{prefix}{usage}\n\n")
@@ -1458,7 +1566,11 @@ fn format_entry(entry: &Entry, layout: &Layout, action_max_length: i64, out: &mu
         out.push_str(&format!("{indent}{}\n", entry.invocation));
         indent_first = help_position;
     }
-    if let Some(help) = entry.help.as_deref().filter(|text| !text.trim_matches(py_isspace).is_empty()) {
+    if let Some(help) = entry
+        .help
+        .as_deref()
+        .filter(|text| !text.trim_matches(py_isspace).is_empty())
+    {
         let lines = wrap(&collapse_ascii_whitespace(help), help_width);
         if let Some((first, rest)) = lines.split_first() {
             out.push_str(&" ".repeat(indent_first.max(0) as usize));
@@ -1496,7 +1608,12 @@ pub fn format_command_help(prog: &str, args: &[Arg]) -> String {
     let action_max_length = max_length(&positionals).max(max_length(&optionals));
     let mut raw = String::from("\n");
     raw.push_str(&usage_block(&command_usage_parts(args), prog, &layout));
-    raw.push_str(&section("positional arguments", &positionals, &layout, action_max_length));
+    raw.push_str(&section(
+        "positional arguments",
+        &positionals,
+        &layout,
+        action_max_length,
+    ));
     raw.push_str(&section("options", &optionals, &layout, action_max_length));
     raw.push('\n');
     finish(raw)
@@ -1524,9 +1641,20 @@ pub fn format_top_help() -> String {
     let mut raw = String::from("\n");
     raw.push_str(&usage_block(&top_usage_parts(), cli_catalog::PROG, &layout));
     let text_width = layout.width.max(11);
-    raw.push_str(&wrap(&collapse_ascii_whitespace(cli_catalog::DESCRIPTION), text_width).join("\n"));
+    raw.push_str(
+        &wrap(
+            &collapse_ascii_whitespace(cli_catalog::DESCRIPTION),
+            text_width,
+        )
+        .join("\n"),
+    );
     raw.push_str("\n\n");
-    raw.push_str(&section("positional arguments", &positionals, &layout, action_max_length));
+    raw.push_str(&section(
+        "positional arguments",
+        &positionals,
+        &layout,
+        action_max_length,
+    ));
     raw.push_str(&section("options", &optionals, &layout, action_max_length));
     raw.push('\n');
     finish(raw)
@@ -1612,7 +1740,8 @@ fn tw_chunks(text: &str) -> Vec<String> {
                 }
                 // hyphenated word: the next char is '-' and the hyphen rule holds
                 if at(stop) == Some('-') {
-                    let behind_two = stop >= 2 && tw_letter(chars[stop - 1]) && tw_letter(chars[stop - 2]);
+                    let behind_two =
+                        stop >= 2 && tw_letter(chars[stop - 1]) && tw_letter(chars[stop - 2]);
                     let behind_four = stop >= 3
                         && tw_letter(chars[stop - 1])
                         && chars[stop - 2] == '-'
@@ -1633,7 +1762,10 @@ fn tw_chunks(text: &str) -> Vec<String> {
                     break;
                 }
                 // em-dash follows
-                if tw_word_punct(chars[stop - 1]) && at(stop) == Some('-') && at(stop + 1) == Some('-') {
+                if tw_word_punct(chars[stop - 1])
+                    && at(stop) == Some('-')
+                    && at(stop + 1) == Some('-')
+                {
                     let mut dash_end = stop;
                     while dash_end < n && chars[dash_end] == '-' {
                         dash_end += 1;

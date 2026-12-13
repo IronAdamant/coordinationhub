@@ -8,8 +8,8 @@ mod common;
 mod http_server;
 
 use common::{tool_text, Hub, Server};
-use http_server::HttpServer;
 use coordinationhub::json::{self, Value};
+use http_server::HttpServer;
 use std::io::{Read, Write};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -31,12 +31,22 @@ fn reg(id: &str) -> (&'static str, Value) {
 fn lock(path: &str, agent: &str, ttl: f64) -> (&'static str, Value) {
     (
         "acquire_lock",
-        args(vec![("document_path", json::s(path)), ("agent_id", json::s(agent)), ("ttl", json::f(ttl))]),
+        args(vec![
+            ("document_path", json::s(path)),
+            ("agent_id", json::s(agent)),
+            ("ttl", json::f(ttl)),
+        ]),
     )
 }
 
 fn release(path: &str, agent: &str) -> (&'static str, Value) {
-    ("release_lock", args(vec![("document_path", json::s(path)), ("agent_id", json::s(agent))]))
+    (
+        "release_lock",
+        args(vec![
+            ("document_path", json::s(path)),
+            ("agent_id", json::s(agent)),
+        ]),
+    )
 }
 
 fn beat(agent: &str) -> (&'static str, Value) {
@@ -56,7 +66,13 @@ fn paths(value: &Value, key: &str) -> Vec<String> {
                 .iter()
                 // Relative paths resolve against the server's directory;
                 // the file name is enough here.
-                .map(|item| str_of(item, "document_path").rsplit('/').next().unwrap_or("").to_string())
+                .map(|item| {
+                    str_of(item, "document_path")
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or("")
+                        .to_string()
+                })
                 .collect()
         })
         .unwrap_or_default()
@@ -83,11 +99,23 @@ fn release_after_the_ttl_says_expired() {
     assert_eq!(first.get("released"), Some(&json::b(false)));
     assert_eq!(str_of(&first, "reason"), "expired");
     assert!(first.get("expired_at").and_then(Value::as_f64).is_some());
-    assert!(str_of(&first, "error").contains("acquire_lock again"), "{first:?}");
+    assert!(
+        str_of(&first, "error").contains("acquire_lock again"),
+        "{first:?}"
+    );
     // Told once: a second release is an ordinary not_locked.
-    assert_eq!(str_of(&call(&mut s, release("src/a.rs", "guard")), "reason"), "not_locked");
+    assert_eq!(
+        str_of(&call(&mut s, release("src/a.rs", "guard")), "reason"),
+        "not_locked"
+    );
     // The reaper removed the row first: still expired, not not_locked.
-    call(&mut s, ("admin_locks", args(vec![("action", json::s("reap_expired"))])));
+    call(
+        &mut s,
+        (
+            "admin_locks",
+            args(vec![("action", json::s("reap_expired"))]),
+        ),
+    );
     let reaped = call(&mut s, release("src/b.rs", "guard"));
     assert_eq!(str_of(&reaped, "reason"), "expired", "{reaped:?}");
     // Another agent took the file after the lapse: expired, naming the
@@ -98,8 +126,14 @@ fn release_after_the_ttl_says_expired() {
     assert_eq!(str_of(&taken, "locked_by"), "other");
     assert!(str_of(&taken, "error").contains("other holds it now"));
     // A lock that never existed is still not_locked / not_owner.
-    assert_eq!(str_of(&call(&mut s, release("src/none.rs", "guard")), "reason"), "not_locked");
-    assert_eq!(str_of(&call(&mut s, release("src/c.rs", "guard")), "reason"), "not_owner");
+    assert_eq!(
+        str_of(&call(&mut s, release("src/none.rs", "guard")), "reason"),
+        "not_locked"
+    );
+    assert_eq!(
+        str_of(&call(&mut s, release("src/c.rs", "guard")), "reason"),
+        "not_owner"
+    );
     s.stop();
 }
 
@@ -112,7 +146,13 @@ fn refresh_after_the_ttl_says_expired() {
     std::thread::sleep(Duration::from_millis(500));
     let refreshed = call(
         &mut s,
-        ("refresh_lock", args(vec![("document_path", json::s("x.rs")), ("agent_id", json::s("r"))])),
+        (
+            "refresh_lock",
+            args(vec![
+                ("document_path", json::s("x.rs")),
+                ("agent_id", json::s("r")),
+            ]),
+        ),
     );
     assert_eq!(refreshed.get("refreshed"), Some(&json::b(false)));
     assert_eq!(str_of(&refreshed, "reason"), "expired");
@@ -133,10 +173,22 @@ fn deregister_reports_released_and_expired_locks_apart() {
     call(&mut s, lock("live.rs", "lane", 600.0));
     std::thread::sleep(Duration::from_millis(500));
     // The reaper drops two rows; the third is still in the table.
-    call(&mut s, ("admin_locks", args(vec![("action", json::s("reap_expired"))])));
+    call(
+        &mut s,
+        (
+            "admin_locks",
+            args(vec![("action", json::s("reap_expired"))]),
+        ),
+    );
     call(&mut s, lock("d.rs", "lane", 0.2));
     std::thread::sleep(Duration::from_millis(300));
-    let gone = call(&mut s, ("deregister_agent", args(vec![("agent_id", json::s("lane"))])));
+    let gone = call(
+        &mut s,
+        (
+            "deregister_agent",
+            args(vec![("agent_id", json::s("lane"))]),
+        ),
+    );
     assert_eq!(gone.get("locks_released"), Some(&json::i(1)), "{gone:?}");
     let mut expired = paths(&gone, "locks_expired");
     expired.sort();
@@ -153,8 +205,20 @@ fn release_by_agent_lists_expired_locks() {
         reg("w"),
         lock("a.rs", "w", 600.0),
         lock("b.rs", "w", -1.0),
-        ("admin_locks", args(vec![("action", json::s("release_by_agent")), ("agent_id", json::s("w"))])),
-        ("admin_locks", args(vec![("action", json::s("release_by_agent")), ("agent_id", json::s("w"))])),
+        (
+            "admin_locks",
+            args(vec![
+                ("action", json::s("release_by_agent")),
+                ("agent_id", json::s("w")),
+            ]),
+        ),
+        (
+            "admin_locks",
+            args(vec![
+                ("action", json::s("release_by_agent")),
+                ("agent_id", json::s("w")),
+            ]),
+        ),
     ]);
     let first = reply(&replies[3]);
     assert_eq!(first.get("released"), Some(&json::i(1)));
@@ -183,7 +247,13 @@ fn heartbeat_renews_held_locks() {
         assert_eq!(paths(&beaten, "locks_expiring"), ["long.rs"]);
     }
     // 2.4 s after taking a 1 s lock it is still held.
-    let held = call(&mut s, ("get_lock_status", args(vec![("document_path", json::s("long.rs"))])));
+    let held = call(
+        &mut s,
+        (
+            "get_lock_status",
+            args(vec![("document_path", json::s("long.rs"))]),
+        ),
+    );
     assert_eq!(held.get("locked"), Some(&json::b(true)));
     s.stop();
 }
@@ -198,7 +268,13 @@ fn heartbeat_and_notifications_warn_about_lapsed_and_expiring_locks() {
     std::thread::sleep(Duration::from_millis(1100));
     // get_notifications with agent_id names the caller's lock under half
     // its TTL and the one that ran out.
-    let notes = call(&mut s, ("get_notifications", args(vec![("agent_id", json::s("w")), ("limit", json::i(1))])));
+    let notes = call(
+        &mut s,
+        (
+            "get_notifications",
+            args(vec![("agent_id", json::s("w")), ("limit", json::i(1))]),
+        ),
+    );
     assert_eq!(paths(&notes, "locks_expiring"), ["soon.rs"], "{notes:?}");
     assert_eq!(paths(&notes, "locks_expired"), ["gone.rs"], "{notes:?}");
     // Without agent_id (exclude_agent only filters) the reply is 0.8.0's.
@@ -206,7 +282,10 @@ fn heartbeat_and_notifications_warn_about_lapsed_and_expiring_locks() {
         let mut pairs = vec![("limit", json::i(1))];
         pairs.extend(extra);
         let plain = call(&mut s, ("get_notifications", args(pairs)));
-        assert!(plain.get("locks_expired").is_none() && plain.get("locks_expiring").is_none(), "{plain:?}");
+        assert!(
+            plain.get("locks_expired").is_none() && plain.get("locks_expiring").is_none(),
+            "{plain:?}"
+        );
     }
     let beaten = call(&mut s, beat("w"));
     assert_eq!(paths(&beaten, "locks_expired"), ["gone.rs"], "{beaten:?}");
@@ -226,7 +305,10 @@ fn housekeeping_reaped_lock_still_reports_expired() {
     let hub = Hub::new("house");
     let mut s = Server::start(
         &hub,
-        &[("COORDINATIONHUB_HOUSEKEEPING", "1"), ("COORDINATIONHUB_HOUSEKEEPING_AGENTS_INTERVAL_S", "1")],
+        &[
+            ("COORDINATIONHUB_HOUSEKEEPING", "1"),
+            ("COORDINATIONHUB_HOUSEKEEPING_AGENTS_INTERVAL_S", "1"),
+        ],
     );
     call(&mut s, reg("h"));
     call(&mut s, lock("h.rs", "h", 0.3));
@@ -247,13 +329,34 @@ fn a_reaped_agent_comes_back_on_heartbeat_and_list_agents_says_who_is_quiet() {
     let mut s = Server::start(&hub, &[]);
     call(&mut s, reg("busy"));
     call(&mut s, reg("done"));
-    call(&mut s, ("deregister_agent", args(vec![("agent_id", json::s("done"))])));
+    call(
+        &mut s,
+        (
+            "deregister_agent",
+            args(vec![("agent_id", json::s("done"))]),
+        ),
+    );
     std::thread::sleep(Duration::from_millis(400));
-    call(&mut s, ("admin_locks", args(vec![("action", json::s("reap_stale")), ("timeout", json::f(0.2))])));
+    call(
+        &mut s,
+        (
+            "admin_locks",
+            args(vec![
+                ("action", json::s("reap_stale")),
+                ("timeout", json::f(0.2)),
+            ]),
+        ),
+    );
     let listed = call(&mut s, ("list_agents", args(vec![])));
     assert_eq!(listed.get("agents"), Some(&json::arr(vec![])));
-    assert_eq!(listed.get("stale_hidden"), Some(&json::arr(vec![json::s("busy")])));
-    assert!(str_of(&listed, "hint").contains("active_only=false"), "{listed:?}");
+    assert_eq!(
+        listed.get("stale_hidden"),
+        Some(&json::arr(vec![json::s("busy")]))
+    );
+    assert!(
+        str_of(&listed, "hint").contains("active_only=false"),
+        "{listed:?}"
+    );
     let back = call(&mut s, beat("busy"));
     assert_eq!(back.get("updated"), Some(&json::b(true)), "{back:?}");
     assert_eq!(back.get("revived"), Some(&json::b(true)));
@@ -272,8 +375,14 @@ fn a_reaped_agent_comes_back_on_heartbeat_and_list_agents_says_who_is_quiet() {
     assert_eq!(str_of(&stopped, "reason"), "agent_stopped");
     // Active but silent past stale_timeout counts as quiet too.
     std::thread::sleep(Duration::from_millis(300));
-    let listed = call(&mut s, ("list_agents", args(vec![("stale_timeout", json::f(0.1))])));
-    assert_eq!(listed.get("stale_hidden"), Some(&json::arr(vec![json::s("busy")])));
+    let listed = call(
+        &mut s,
+        ("list_agents", args(vec![("stale_timeout", json::f(0.1))])),
+    );
+    assert_eq!(
+        listed.get("stale_hidden"),
+        Some(&json::arr(vec![json::s("busy")]))
+    );
     s.stop();
 }
 
@@ -286,21 +395,50 @@ fn a_long_poll_does_not_hold_up_other_calls() {
     call(&mut s, reg("p"));
     call(
         &mut s,
-        ("create_task", args(vec![("task_id", json::s("t")), ("parent_agent_id", json::s("p")), ("description", json::s("d"))])),
+        (
+            "create_task",
+            args(vec![
+                ("task_id", json::s("t")),
+                ("parent_agent_id", json::s("p")),
+                ("description", json::s("d")),
+            ]),
+        ),
     );
     let started = Instant::now();
     let polls: Vec<i64> = (0..3)
-        .map(|_| s.send("get_notifications", args(vec![("timeout_s", json::f(3.0)), ("agent_id", json::s("p"))])))
+        .map(|_| {
+            s.send(
+                "get_notifications",
+                args(vec![
+                    ("timeout_s", json::f(3.0)),
+                    ("agent_id", json::s("p")),
+                ]),
+            )
+        })
         .collect();
-    let waiting = s.send("wait_for_task", args(vec![("task_id", json::s("t")), ("timeout_s", json::f(3.0))]));
+    let waiting = s.send(
+        "wait_for_task",
+        args(vec![("task_id", json::s("t")), ("timeout_s", json::f(3.0))]),
+    );
     let plain = Instant::now();
     call(&mut s, beat("p"));
     call(
         &mut s,
-        ("update_task_status", args(vec![("task_id", json::s("t")), ("status", json::s("completed")), ("agent_id", json::s("p"))])),
+        (
+            "update_task_status",
+            args(vec![
+                ("task_id", json::s("t")),
+                ("status", json::s("completed")),
+                ("agent_id", json::s("p")),
+            ]),
+        ),
     );
     call(&mut s, ("list_agents", args(vec![])));
-    assert!(plain.elapsed() < Duration::from_secs(2), "plain calls took {:?}", plain.elapsed());
+    assert!(
+        plain.elapsed() < Duration::from_secs(2),
+        "plain calls took {:?}",
+        plain.elapsed()
+    );
     // The task wait sees the update made while it waited.
     let done = reply(&s.wait_for(waiting, Duration::from_secs(10)).unwrap());
     assert_eq!(str_of(&done, "status"), "completed");
@@ -321,25 +459,72 @@ fn waits_are_capped_and_answer_timed_out() {
     call(&mut s, reg("c"));
     call(
         &mut s,
-        ("create_task", args(vec![("task_id", json::s("t")), ("parent_agent_id", json::s("c")), ("description", json::s("d"))])),
+        (
+            "create_task",
+            args(vec![
+                ("task_id", json::s("t")),
+                ("parent_agent_id", json::s("c")),
+                ("description", json::s("d")),
+            ]),
+        ),
     );
     let started = Instant::now();
-    let task = call(&mut s, ("wait_for_task", args(vec![("task_id", json::s("t")), ("timeout_s", json::f(1800.0))])));
+    let task = call(
+        &mut s,
+        (
+            "wait_for_task",
+            args(vec![
+                ("task_id", json::s("t")),
+                ("timeout_s", json::f(1800.0)),
+            ]),
+        ),
+    );
     assert_eq!(task.get("timed_out"), Some(&json::b(true)));
     assert_eq!(task.get("wait_capped_s"), Some(&json::f(1.0)));
-    let notes = call(&mut s, ("get_notifications", args(vec![("timeout_s", json::f(1800.0))])));
+    let notes = call(
+        &mut s,
+        (
+            "get_notifications",
+            args(vec![("timeout_s", json::f(1800.0))]),
+        ),
+    );
     assert_eq!(notes.get("timed_out"), Some(&json::b(true)));
     assert_eq!(notes.get("wait_capped_s"), Some(&json::f(1.0)));
-    let agent = call(&mut s, ("await_agent", args(vec![("agent_id", json::s("c")), ("timeout_s", json::f(7200.0))])));
+    let agent = call(
+        &mut s,
+        (
+            "await_agent",
+            args(vec![
+                ("agent_id", json::s("c")),
+                ("timeout_s", json::f(7200.0)),
+            ]),
+        ),
+    );
     assert_eq!(str_of(&agent, "status"), "timeout");
     let spawn = call(
         &mut s,
-        ("await_subagent_registration", args(vec![("parent_agent_id", json::s("c")), ("timeout", json::f(5000.0))])),
+        (
+            "await_subagent_registration",
+            args(vec![
+                ("parent_agent_id", json::s("c")),
+                ("timeout", json::f(5000.0)),
+            ]),
+        ),
     );
     assert_eq!(spawn.get("timed_out"), Some(&json::b(true)));
-    assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
     // Under the cap nothing changes.
-    let short = call(&mut s, ("wait_for_task", args(vec![("task_id", json::s("t")), ("timeout_s", json::f(0.2))])));
+    let short = call(
+        &mut s,
+        (
+            "wait_for_task",
+            args(vec![("task_id", json::s("t")), ("timeout_s", json::f(0.2))]),
+        ),
+    );
     assert!(short.get("wait_capped_s").is_none());
     s.stop();
 }
@@ -350,7 +535,10 @@ fn a_cancelled_wait_stops_without_a_reply() {
     let hub = Hub::new("cancel");
     let mut s = Server::start(&hub, &[]);
     call(&mut s, reg("k"));
-    let poll = s.send("get_notifications", args(vec![("timeout_s", json::f(60.0))]));
+    let poll = s.send(
+        "get_notifications",
+        args(vec![("timeout_s", json::f(60.0))]),
+    );
     std::thread::sleep(Duration::from_millis(200));
     s.notify(&format!(
         r#"{{"jsonrpc":"2.0","method":"notifications/cancelled","params":{{"requestId":{poll},"reason":"user"}}}}"#
@@ -359,7 +547,11 @@ fn a_cancelled_wait_stops_without_a_reply() {
     call(&mut s, beat("k"));
     let stopping = Instant::now();
     s.stop();
-    assert!(stopping.elapsed() < Duration::from_secs(5), "server lingered {:?}", stopping.elapsed());
+    assert!(
+        stopping.elapsed() < Duration::from_secs(5),
+        "server lingered {:?}",
+        stopping.elapsed()
+    );
 }
 
 /// A process that never lets go of the store lock fails a call with an
@@ -368,7 +560,8 @@ fn a_cancelled_wait_stops_without_a_reply() {
 fn a_held_store_lock_fails_the_call_instead_of_hanging() {
     let hub = Hub::new("busy");
     hub.run(&["register", "solo"]);
-    let held = coordinationhub::util::FileLock::exclusive(&hub.store.join("coordination.lock")).unwrap();
+    let held =
+        coordinationhub::util::FileLock::exclusive(&hub.store.join("coordination.lock")).unwrap();
     let started = Instant::now();
     let out = Command::new(env!("CARGO_BIN_EXE_coordinationhub"))
         .args(["heartbeat", "solo", "--storage-dir"])
@@ -379,7 +572,11 @@ fn a_held_store_lock_fails_the_call_instead_of_hanging() {
         .env("COORDINATIONHUB_LOCK_WAIT_S", "0.5")
         .output()
         .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(text.contains("store busy"), "{text}");
     drop(held);
@@ -394,14 +591,21 @@ fn a_failed_read_releases_the_store_lock() {
     let mut s = Server::start(&hub, &[]);
     call(&mut s, reg("x"));
     let journal = hub.store.join("coordination.jsonl");
-    let mut file = std::fs::OpenOptions::new().append(true).open(&journal).unwrap();
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&journal)
+        .unwrap();
     // A bad record with a good one after it: not a torn tail (1.3.0 cuts
     // those off and carries on), so the read fails.
-    file.write_all(b"{not json\n{\"t\":\"del\",\"table\":\"none\",\"id\":\"x\"}\n").unwrap();
+    file.write_all(b"{not json\n{\"t\":\"del\",\"table\":\"none\",\"id\":\"x\"}\n")
+        .unwrap();
     drop(file);
     let (text, is_error) = tool_text(&s.call("heartbeat", args(vec![("agent_id", json::s("x"))])));
     assert!(is_error, "{text}");
-    assert!(text.contains("cannot be read") && text.contains("To recover"), "{text}");
+    assert!(
+        text.contains("cannot be read") && text.contains("To recover"),
+        "{text}"
+    );
     let started = Instant::now();
     let lock = coordinationhub::util::FileLock::exclusive(&hub.store.join("coordination.lock"));
     assert!(lock.is_ok() && started.elapsed() < Duration::from_secs(2));
@@ -425,7 +629,10 @@ fn http_waits_do_not_hold_up_other_calls() {
         ],
         &[],
     );
-    server.call(r#"{"tool":"register_agent","arguments":{"agent_id":"h"}}"#, &[]);
+    server.call(
+        r#"{"tool":"register_agent","arguments":{"agent_id":"h"}}"#,
+        &[],
+    );
     let (port, host) = (server.port, server.host());
     let waiter = std::thread::spawn(move || {
         let mut sock = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -443,7 +650,11 @@ fn http_waits_do_not_hold_up_other_calls() {
     let started = Instant::now();
     let answer = server.call(r#"{"tool":"heartbeat","arguments":{"agent_id":"h"}}"#, &[]);
     assert!(answer.contains("\"updated\": true"), "{answer}");
-    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
     let waited = waiter.join().unwrap();
     assert!(waited.contains("timed_out"), "{waited}");
 }

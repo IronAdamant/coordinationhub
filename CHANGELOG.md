@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-13
+
+Section 2 evolution: enforced write-gate scope checks, `--project-root` path anchoring, coordinator depth cap (`D0 -> D1 -> D2 -> STOP`), pre-wave static `write_set` disjointness (`validate_wave`), and typed cross-wave `SEAM_DEFECT_SIGNAL` alerts (`seam_defect`). Tests are in `tests/section2.rs`.
+
+### Added
+- `validate_wave` MCP tool (group `locks`, `readOnlyHint: true`, 64 MCP tools in total) and read-only `coordinationhub validate-wave [--agent AGENT=GLOB[,GLOB...]]... [--spec FILE] [--spec-json JSON] [--json]`: exact pairwise glob/prefix disjointness check across candidate wave write sets (or active scoped agents when `agents` is omitted), reporting every overlapping `{agent_a, scope_a, agent_b, scope_b}` pair.
+- `seam_defect` MCP tool (group `seals`) and `coordinationhub seam-defect`: emits a typed Contract 8 `SEAM_DEFECT_SIGNAL` notifying root coordinator(s) with affected peers and suggested `plan_supersede` arguments while enforcing a hard per-`seam_id` reopen cap of `reopen_count <= 1` (`HALT_ESCALATE` on a second signal).
+
+### Changed
+- `coordinationhub gate` (`src/gate.rs::decide`) now enforces `act_lock::scope_violation` (supporting prefixes and `*`/`?`/`**` globs) even without a prior `acquire_lock`, returning `{"allow":false,"reason":...,"scope_violation":{...}}` and exiting `1`.
+- `util::normalize_path` now anchors relative lock and scope paths against `--project-root` rather than process CWD.
+- `register_agent` enforces `max_coordinator_depth: 2` (`D0 -> D1 -> D2 -> STOP`) and strict acyclicity when `parent_id` is supplied, rejecting depth > 2, self-parenting, cycles, and unregistered/dangling parent chains.
+- `tools_version` is `1.7.0`.
+
 ## [1.6.1] - 2026-12-06
 
 Published to npm and the MCP Registry. The binary behaves as in 1.6.0.

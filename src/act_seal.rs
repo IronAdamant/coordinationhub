@@ -29,6 +29,11 @@ pub const DEFAULT_LIMIT: i64 = 200;
 pub const MAX_PATHS: usize = 100;
 /// Longest objective, next step or reason, in characters.
 pub const MAX_TEXT: usize = 2000;
+/// Hard per-seam reopen cap (Contract 8): a second `SEAM_DEFECT_SIGNAL` on
+/// the same `seam_id` transitions to `HALT_ESCALATE` instead of reopening.
+pub const MAX_SEAM_REOPENS: i64 = 1;
+/// Typed cross-wave defect signal name (Contract 8).
+pub const SEAM_DEFECT_SIGNAL: &str = "SEAM_DEFECT_SIGNAL";
 
 const PLAN_OBJECTIVE: &str = "plan:objective";
 const PLAN_NEXT: &str = "plan:next";
@@ -47,12 +52,15 @@ fn is_slug(text: &str) -> bool {
     };
     text.len() <= 64
         && (first.is_ascii_lowercase() || first.is_ascii_digit())
-        && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '-' | '_' | '.'))
+        && chars.all(|ch| {
+            ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, '-' | '_' | '.')
+        })
 }
 
 /// Checks a ref, `<tool>:<reference>`, and returns its two parts.
 pub fn check_ref<'a>(field: &str, text: &'a str) -> Result<(&'a str, &'a str), String> {
-    const RULE: &str = "a ref is <tool>:<reference>, for example file:src/net/client.rs or libellus:main/retry-q";
+    const RULE: &str =
+        "a ref is <tool>:<reference>, for example file:src/net/client.rs or libellus:main/retry-q";
     let Some((tool, reference)) = text.split_once(':') else {
         return Err(format!("{field} {text:?} has no ':': {RULE}"));
     };
@@ -62,7 +70,9 @@ pub fn check_ref<'a>(field: &str, text: &'a str) -> Result<(&'a str, &'a str), S
         ));
     }
     if reference.is_empty() {
-        return Err(format!("{field} {text:?}: the reference after ':' is empty: {RULE}"));
+        return Err(format!(
+            "{field} {text:?}: the reference after ':' is empty: {RULE}"
+        ));
     }
     let length = reference.chars().count();
     if length > MAX_REFERENCE {
@@ -70,7 +80,10 @@ pub fn check_ref<'a>(field: &str, text: &'a str) -> Result<(&'a str, &'a str), S
             "{field} {text:?}: the reference is {length} characters; at most {MAX_REFERENCE}"
         ));
     }
-    if reference.chars().any(|ch| ch.is_whitespace() || ch.is_control()) {
+    if reference
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
         return Err(format!(
             "{field} {text:?}: the reference holds whitespace or a control character; a ref is one word"
         ));
@@ -86,12 +99,19 @@ fn check_stamp(field: &str, text: &str) -> Result<Stamp, String> {
 
 /// One line of text, at most `MAX_TEXT` characters.
 fn check_line(field: &str, text: &str) -> Result<(), String> {
-    if text.chars().any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}')) {
-        return Err(format!("{field} must be one line of text (it holds a line break or control character)"));
+    if text
+        .chars()
+        .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(format!(
+            "{field} must be one line of text (it holds a line break or control character)"
+        ));
     }
     let length = text.chars().count();
     if length > MAX_TEXT {
-        return Err(format!("{field} is {length} characters; at most {MAX_TEXT}"));
+        return Err(format!(
+            "{field} is {length} characters; at most {MAX_TEXT}"
+        ));
     }
     Ok(())
 }
@@ -168,22 +188,30 @@ fn file_path(reference: &str, root: Option<&Path>) -> PathBuf {
     }
     match root {
         Some(root) => root.join(reference),
-        None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")).join(reference),
+        None => std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(reference),
     }
 }
 
 /// The current stamp of a `file:` reference under `scheme`.
 fn file_stamp(reference: &str, scheme: Scheme, root: Option<&Path>) -> Result<Stamp, String> {
     let path = file_path(reference, root);
-    let bytes = std::fs::read(&path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let bytes =
+        std::fs::read(&path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
     hash(&bytes, scheme).map_err(|err| format!("{}: {err}", path.display()))
 }
 
 /// Whether a `file:` reference still matches `stamp`; the actual stamp, or
 /// the reason it could not be read.
-fn file_matches(reference: &str, stamp: &Stamp, root: Option<&Path>) -> Result<(bool, Stamp), String> {
+fn file_matches(
+    reference: &str,
+    stamp: &Stamp,
+    root: Option<&Path>,
+) -> Result<(bool, Stamp), String> {
     let path = file_path(reference, root);
-    let bytes = std::fs::read(&path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let bytes =
+        std::fs::read(&path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
     let verdict = verify(&bytes, stamp).map_err(|err| format!("{}: {err}", path.display()))?;
     Ok((verdict.matches, verdict.actual))
 }
@@ -240,15 +268,21 @@ fn arg_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 fn need<'a>(tool: &str, args: &'a Value, key: &str) -> Result<&'a str, String> {
-    arg_str(args, key).filter(|text| !text.is_empty()).ok_or_else(|| format!("{tool}: {key} is required"))
+    arg_str(args, key)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| format!("{tool}: {key} is required"))
 }
 
 fn items<'a>(tool: &str, args: &'a Value) -> Result<&'a [Value], String> {
     let Some(list) = args.get("items").and_then(Value::as_array) else {
-        return Err(format!("{tool}: items is required: a list of objects, each with a ref"));
+        return Err(format!(
+            "{tool}: items is required: a list of objects, each with a ref"
+        ));
     };
     if list.is_empty() {
-        return Err(format!("{tool}: items is an empty list; pass at least one item"));
+        return Err(format!(
+            "{tool}: items is an empty list; pass at least one item"
+        ));
     }
     if list.len() > MAX_ITEMS {
         return Err(format!(
@@ -294,10 +328,14 @@ pub fn seal_put(state: &mut State, args: &Value, root: Option<&Path>) -> Result<
             ));
         }
         if puts.iter().any(|put| put.seal_ref == seal_ref) {
-            return Err(format!("{TOOL}: {at}.ref {seal_ref:?} appears twice in one call; pass each ref once"));
+            return Err(format!(
+                "{TOOL}: {at}.ref {seal_ref:?} appears twice in one call; pass each ref once"
+            ));
         }
         let Some(stamp) = arg_str(item, "stamp") else {
-            return Err(format!("{TOOL}: {at}.stamp is required: the ref's current Sigillum stamp"));
+            return Err(format!(
+                "{TOOL}: {at}.stamp is required: the ref's current Sigillum stamp"
+            ));
         };
         let stamp = check_stamp(&format!("{TOOL}: {at}.stamp"), stamp)?.to_string();
         let seal_state = arg_str(item, "state").unwrap_or("open");
@@ -318,8 +356,8 @@ pub fn seal_put(state: &mut State, args: &Value, root: Option<&Path>) -> Result<
             }
             (_, Some(_)) => {
                 return Err(format!(
-                    "{TOOL}: {at}: replaced_by goes only with state superseded (state is {seal_state})"
-                ))
+                "{TOOL}: {at}: replaced_by goes only with state superseded (state is {seal_state})"
+            ))
             }
             _ => {}
         }
@@ -334,7 +372,8 @@ pub fn seal_put(state: &mut State, args: &Value, root: Option<&Path>) -> Result<
                     };
                     let (reference, stamp) = check_deliverable(&field, text)?;
                     if let Some(path) = reference.strip_prefix("file:") {
-                        let (matches, actual) = file_matches(path, &stamp, root).map_err(|err| format!("{field}: {err}"))?;
+                        let (matches, actual) = file_matches(path, &stamp, root)
+                            .map_err(|err| format!("{field}: {err}"))?;
                         if !matches {
                             return Err(format!(
                                 "{field}: {reference} does not match the stamp given; its stamp now is {actual}. Seal what is on disk, or finish the file first"
@@ -399,7 +438,11 @@ pub fn seal_put(state: &mut State, args: &Value, root: Option<&Path>) -> Result<
     let now = util::now();
     let mut sealed = Vec::with_capacity(puts.len());
     for put in puts {
-        let owner = match state.seals.iter_mut().find(|row| row.seal_ref == put.seal_ref) {
+        let owner = match state
+            .seals
+            .iter_mut()
+            .find(|row| row.seal_ref == put.seal_ref)
+        {
             Some(row) => {
                 row.stamp = put.stamp;
                 row.state = put.state;
@@ -473,7 +516,10 @@ pub fn seal_check(state: &State, args: &Value, root: Option<&Path>) -> Result<Va
     let mut results = Vec::with_capacity(asks.len());
     for (seal_ref, held) in asks {
         let Some(row) = state.seals.iter().find(|row| row.seal_ref == seal_ref) else {
-            results.push(json::obj(vec![("ref", json::s(seal_ref)), ("status", json::s("unknown"))]));
+            results.push(json::obj(vec![
+                ("ref", json::s(seal_ref)),
+                ("status", json::s("unknown")),
+            ]));
             continue;
         };
         let stored = Stamp::parse(&row.stamp).ok();
@@ -568,7 +614,9 @@ pub fn seal_ls(state: &State, args: &Value) -> Result<Value, String> {
     let wanted = arg_str(args, "state");
     if let Some(wanted) = wanted {
         if !matches!(wanted, "open" | "done" | "superseded") {
-            return Err(format!("seal_ls: state must be one of open, done, superseded (got {wanted:?})"));
+            return Err(format!(
+                "seal_ls: state must be one of open, done, superseded (got {wanted:?})"
+            ));
         }
     }
     let prefix = arg_str(args, "prefix").unwrap_or("");
@@ -594,7 +642,10 @@ pub fn seal_ls(state: &State, args: &Value) -> Result<Value, String> {
     });
     let more = rows.len() as i64 > limit;
     rows.truncate(limit as usize);
-    let mut pairs = vec![("seals", json::arr(rows.into_iter().map(seal_value).collect()))];
+    let mut pairs = vec![(
+        "seals",
+        json::arr(rows.into_iter().map(seal_value).collect()),
+    )];
     if more {
         pairs.push(("more", json::b(true)));
     }
@@ -625,7 +676,9 @@ fn superseded_rows(state: &State) -> Vec<&Seal> {
 }
 
 fn slug_of(row: &Seal) -> &str {
-    row.seal_ref.strip_prefix(PLAN_SUPERSEDED).unwrap_or(&row.seal_ref)
+    row.seal_ref
+        .strip_prefix(PLAN_SUPERSEDED)
+        .unwrap_or(&row.seal_ref)
 }
 
 /// One superseded line of the canonical plan text, newline included.
@@ -668,10 +721,15 @@ pub fn plan_stamp(state: &State) -> String {
 
 /// `plan_get`: objective, next step, superseded areas and the plan stamp.
 pub fn plan_get(state: &State) -> Value {
-    let plan_rows = state.seals.iter().filter(|row| row.seal_ref.starts_with("plan:"));
-    let updated = plan_rows.map(|row| row.updated_at).fold(None, |most: Option<f64>, at| {
-        Some(most.map(|most| most.max(at)).unwrap_or(at))
-    });
+    let plan_rows = state
+        .seals
+        .iter()
+        .filter(|row| row.seal_ref.starts_with("plan:"));
+    let updated = plan_rows
+        .map(|row| row.updated_at)
+        .fold(None, |most: Option<f64>, at| {
+            Some(most.map(|most| most.max(at)).unwrap_or(at))
+        });
     let text = |seal_ref: &str| {
         state
             .seals
@@ -720,7 +778,11 @@ fn check_plan_expect(state: &State, tool: &str, args: &Value) -> Result<(), Stri
 /// Writes a plan seal: a new row, or the row replaced with its creation
 /// time kept.
 fn put_plan_row(state: &mut State, row: Seal) {
-    match state.seals.iter_mut().find(|item| item.seal_ref == row.seal_ref) {
+    match state
+        .seals
+        .iter_mut()
+        .find(|item| item.seal_ref == row.seal_ref)
+    {
         Some(item) => {
             let created_at = item.created_at;
             *item = Seal { created_at, ..row };
@@ -765,7 +827,11 @@ pub fn plan_set(state: &mut State, args: &Value) -> Result<Value, String> {
         let Some(text) = text else {
             continue;
         };
-        if state.seals.iter().any(|row| row.seal_ref == seal_ref && row.text.as_deref() == Some(text)) {
+        if state
+            .seals
+            .iter()
+            .any(|row| row.seal_ref == seal_ref && row.text.as_deref() == Some(text))
+        {
             continue;
         }
         put_plan_row(state, text_row(seal_ref, text, agent, now));
@@ -821,7 +887,10 @@ pub fn plan_supersede(state: &mut State, args: &Value) -> Result<Value, String> 
         None | Some(Value::Null) => {}
         Some(Value::Array(entries)) => {
             if entries.len() > MAX_PATHS {
-                return Err(format!("{TOOL}: paths lists {} globs; at most {MAX_PATHS}", entries.len()));
+                return Err(format!(
+                    "{TOOL}: paths lists {} globs; at most {MAX_PATHS}",
+                    entries.len()
+                ));
             }
             for (index, entry) in entries.iter().enumerate() {
                 let field = format!("{TOOL}: paths[{index}]");
@@ -844,7 +913,10 @@ pub fn plan_supersede(state: &mut State, args: &Value) -> Result<Value, String> 
             }
         }
         Some(other) => {
-            return Err(format!("{TOOL}: paths must be a list of globs (got {})", other.py_type_name()))
+            return Err(format!(
+                "{TOOL}: paths must be a list of globs (got {})",
+                other.py_type_name()
+            ))
         }
     }
     root_only(state, TOOL, agent)?;
@@ -976,6 +1048,303 @@ pub fn refusal(row: &Seal, norm: &str) -> Value {
         ("reason", json::opt_string(&row.reason)),
         ("error", json::s(paused_text(row))),
     ])
+}
+
+// ------------------------------------------------------------------
+// Cross-wave SEAM_DEFECT_SIGNAL (Contract 8)
+// ------------------------------------------------------------------
+
+/// Number of `SEAM_DEFECT_SIGNAL` reports already recorded for `seam_id`.
+pub fn seam_reopen_count(state: &State, seam_id: &str) -> i64 {
+    let mut count = 0_i64;
+    let mut highest = 0_i64;
+    for event in &state.hub_events {
+        if event.topic != "seam.defect" {
+            continue;
+        }
+        let Ok(payload) = json::parse_stored(&event.payload) else {
+            continue;
+        };
+        if payload.get("seam_id").and_then(Value::as_str) != Some(seam_id) {
+            continue;
+        }
+        count += 1;
+        if let Some(n) = payload.get("reopen_count").and_then(Value::as_i64) {
+            highest = highest.max(n);
+        }
+    }
+    count.max(highest)
+}
+
+/// Root coordinator(s) to notify for a seam defect reported by `reporter`:
+/// `reporter`'s own root ancestor if registered beneath one, else active root
+/// agents (preferring roots other than `reporter`).
+fn seam_root_targets(state: &State, reporter: &str) -> Vec<String> {
+    let mut seen: Vec<&str> = vec![reporter];
+    let mut cursor = reporter;
+    while let Some(parent) = parent_of(state, cursor) {
+        if seen.contains(&parent) {
+            break;
+        }
+        seen.push(parent);
+        cursor = parent;
+    }
+    if cursor != reporter && state.agent(cursor).is_some() {
+        return vec![cursor.to_string()];
+    }
+    let mut roots: Vec<String> = state
+        .agents
+        .iter()
+        .filter(|a| a.status == "active" && is_root(state, &a.agent_id))
+        .map(|a| a.agent_id.clone())
+        .collect();
+    roots.sort();
+    roots.dedup();
+    let others: Vec<String> = roots
+        .iter()
+        .filter(|id| id.as_str() != reporter)
+        .cloned()
+        .collect();
+    if !others.is_empty() {
+        others
+    } else {
+        roots
+    }
+}
+
+/// Active peer agents (excluding `reporter` and `roots`) whose declared scope
+/// or live locks overlap any glob in `affected_paths`.
+fn affected_peers(
+    state: &State,
+    reporter: &str,
+    roots: &[String],
+    affected_paths: &[String],
+    project_root: Option<&Path>,
+) -> Vec<String> {
+    let now = util::now();
+    let mut peers: Vec<String> = Vec::new();
+    for agent in &state.agents {
+        let id = agent.agent_id.as_str();
+        if agent.status != "active" || id == reporter || roots.iter().any(|r| r == id) {
+            continue;
+        }
+        let scope_hit = crate::act_lock::agent_scope(state, id).iter().any(|glob| {
+            affected_paths
+                .iter()
+                .any(|affected| crate::act_lock::globs_overlap(glob, affected, project_root))
+        });
+        let lock_hit = !scope_hit
+            && state.locks.iter().any(|lock| {
+                lock.locked_by == id
+                    && lock.locked_at + lock.lock_ttl > now
+                    && affected_paths.iter().any(|affected| {
+                        crate::act_lock::globs_overlap(&lock.document_path, affected, project_root)
+                    })
+            });
+        if scope_hit || lock_hit {
+            peers.push(id.to_string());
+        }
+    }
+    peers.sort();
+    peers.dedup();
+    peers
+}
+
+/// `seam_defect`: emits a typed `SEAM_DEFECT_SIGNAL` (Contract 8) from a
+/// downstream agent, notifying root coordinator(s) to trigger `plan_supersede`
+/// on affected peers while enforcing `reopen_count <= 1`. A second signal on
+/// the same `seam_id` (`reopen_count >= 2`) refuses upstream reopening and
+/// transitions to `HALT_ESCALATE` for human architect intervention.
+pub fn seam_defect(state: &mut State, args: &Value, root: Option<&Path>) -> Result<Value, String> {
+    const TOOL: &str = "seam_defect";
+    let seam_id = need(TOOL, args, "seam_id")?;
+    if !is_slug(seam_id) {
+        return Err(format!(
+            "{TOOL}: seam_id {seam_id:?} must be 1 to 64 lower-case letters, digits, '-', '_' or '.', starting with a letter or digit (for example memory-arena-lease-v1)"
+        ));
+    }
+    let reporter = arg_str(args, "reporter_agent")
+        .or_else(|| arg_str(args, "agent_id"))
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("{TOOL}: reporter_agent is required"))?;
+    check_line(&format!("{TOOL}: reporter_agent"), reporter)?;
+    let reporter_wave = arg_str(args, "reporter_wave").filter(|s| !s.is_empty());
+    if let Some(wave) = reporter_wave {
+        check_line(&format!("{TOOL}: reporter_wave"), wave)?;
+    }
+    let conflicting_clause = need(TOOL, args, "conflicting_clause")?;
+    check_line(&format!("{TOOL}: conflicting_clause"), conflicting_clause)?;
+    let empirical_evidence = need(TOOL, args, "empirical_evidence")?;
+    check_line(&format!("{TOOL}: empirical_evidence"), empirical_evidence)?;
+    let proposed_contract_delta = need(TOOL, args, "proposed_contract_delta")?;
+    check_line(
+        &format!("{TOOL}: proposed_contract_delta"),
+        proposed_contract_delta,
+    )?;
+    let mut affected_paths: Vec<String> = Vec::new();
+    match args.get("affected_paths") {
+        Some(Value::Array(entries)) => {
+            if entries.is_empty() {
+                return Err(format!(
+                    "{TOOL}: affected_paths is empty; pass at least one project-relative path or glob"
+                ));
+            }
+            if entries.len() > MAX_PATHS {
+                return Err(format!(
+                    "{TOOL}: affected_paths lists {} paths; at most {MAX_PATHS}",
+                    entries.len()
+                ));
+            }
+            for (index, entry) in entries.iter().enumerate() {
+                let field = format!("{TOOL}: affected_paths[{index}]");
+                let Some(text) = entry.as_str().filter(|s| !s.trim().is_empty()) else {
+                    return Err(format!("{field} must be a non-empty string path or glob"));
+                };
+                check_line(&field, text)?;
+                if text.contains(',') || text.contains(';') {
+                    return Err(format!(
+                        "{field} {text:?}: a path glob may not hold ',' or ';'"
+                    ));
+                }
+                let cleaned = match root {
+                    Some(project) => util::normalize_path(text, Some(project)),
+                    None => clean_glob(text),
+                };
+                if cleaned.is_empty() {
+                    return Err(format!(
+                        "{field} {text:?} names no path; pass a project-relative path or glob"
+                    ));
+                }
+                if !affected_paths.contains(&cleaned) {
+                    affected_paths.push(cleaned);
+                }
+            }
+        }
+        None | Some(Value::Null) => {
+            return Err(format!(
+                "{TOOL}: affected_paths is required: a non-empty list of affected path globs"
+            ));
+        }
+        Some(other) => {
+            return Err(format!(
+                "{TOOL}: affected_paths must be a list of paths (got {})",
+                other.py_type_name()
+            ));
+        }
+    }
+    let supplied_reopen = match args.get("reopen_count") {
+        None | Some(Value::Null) => None,
+        Some(other) => {
+            let Some(n) = other.as_i64() else {
+                return Err(format!(
+                    "{TOOL}: reopen_count must be an integer >= 1 (got {})",
+                    other.py_type_name()
+                ));
+            };
+            if n < 1 {
+                return Err(format!("{TOOL}: reopen_count must be >= 1 (got {n})"));
+            }
+            Some(n)
+        }
+    };
+
+    let prior = seam_reopen_count(state, seam_id);
+    let reopen_count = (prior + 1).max(supplied_reopen.unwrap_or(0));
+    let reopen_allowed = reopen_count <= MAX_SEAM_REOPENS;
+    let action = if reopen_allowed {
+        "REOPEN_UPSTREAM"
+    } else {
+        "HALT_ESCALATE"
+    };
+    let notified_roots = seam_root_targets(state, reporter);
+    let peers = affected_peers(state, reporter, &notified_roots, &affected_paths, root);
+    let suggested = reopen_allowed.then(|| {
+        let reason = util::truncate(
+            Some(format!(
+                "{SEAM_DEFECT_SIGNAL} ({seam_id}): {conflicting_clause}"
+            )),
+            MAX_TEXT as i64,
+        )
+        .unwrap_or_default();
+        json::obj(vec![
+            ("slug", json::s(seam_id)),
+            ("paths", json::string_list(&affected_paths)),
+            ("replaced_by", json::s(format!("plan:seam/{seam_id}"))),
+            ("reason", json::s(reason)),
+        ])
+    });
+    let error_msg = (!reopen_allowed).then(|| {
+        format!(
+            "seam {seam_id:?} already reopened {prior} time(s) (reopen_count={reopen_count}, max_reopen_count={MAX_SEAM_REOPENS}); upstream reopen rejected — HALT_ESCALATE for human architect intervention"
+        )
+    });
+
+    let build_payload = |with_meta: bool| -> Value {
+        let mut pairs = vec![
+            ("signal", json::s(SEAM_DEFECT_SIGNAL)),
+            ("seam_id", json::s(seam_id)),
+            ("reporter_agent", json::s(reporter)),
+        ];
+        if let Some(wave) = reporter_wave {
+            pairs.push(("reporter_wave", json::s(wave)));
+        }
+        pairs.extend(vec![
+            ("conflicting_clause", json::s(conflicting_clause)),
+            ("empirical_evidence", json::s(empirical_evidence)),
+            ("proposed_contract_delta", json::s(proposed_contract_delta)),
+            ("affected_paths", json::string_list(&affected_paths)),
+            ("reopen_count", json::i(reopen_count)),
+        ]);
+        if with_meta {
+            pairs.push(("max_reopen_count", json::i(MAX_SEAM_REOPENS)));
+            pairs.push(("reopen_allowed", json::b(reopen_allowed)));
+            pairs.push(("action", json::s(action)));
+            pairs.push(("affected_peers", json::string_list(&peers)));
+            if let Some(plan_arg) = &suggested {
+                pairs.push(("suggested_plan_supersede", plan_arg.clone()));
+            }
+            if !reopen_allowed {
+                pairs.push(("escalate_human", json::b(true)));
+            }
+            if let Some(err) = &error_msg {
+                pairs.push(("error", json::s(err)));
+            }
+        }
+        json::obj(pairs)
+    };
+
+    let msg_payload = build_payload(true);
+    let mut message_ids: Vec<Value> = Vec::with_capacity(notified_roots.len());
+    for root_id in &notified_roots {
+        let sent = crate::act_board::send_message(
+            state,
+            reporter,
+            root_id,
+            SEAM_DEFECT_SIGNAL,
+            Some(&msg_payload),
+            None,
+            true,
+        );
+        if let Some(id) = sent.get("message_id").and_then(Value::as_i64) {
+            message_ids.push(json::i(id));
+        }
+    }
+
+    let mut event_payload = build_payload(false);
+    if let Value::Object(pairs) = &mut event_payload {
+        pairs.push(("action".into(), json::s(action)));
+        pairs.push(("reopen_allowed".into(), json::b(reopen_allowed)));
+        pairs.push(("notified_roots".into(), json::string_list(&notified_roots)));
+        pairs.push(("affected_peers".into(), json::string_list(&peers)));
+    }
+    state.record_event("seam.defect", event_payload);
+
+    let mut reply = build_payload(true);
+    if let Value::Object(pairs) = &mut reply {
+        pairs.push(("notified_roots".into(), json::string_list(&notified_roots)));
+        pairs.push(("message_ids".into(), json::arr(message_ids)));
+    }
+    Ok(reply)
 }
 
 #[cfg(test)]

@@ -127,7 +127,12 @@ impl Server {
                 }
             }
         });
-        let mut server = Server { child, lines, next: 1, early: Vec::new() };
+        let mut server = Server {
+            child,
+            lines,
+            next: 1,
+            early: Vec::new(),
+        };
         server.write(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#);
         server.wait_for(0, std::time::Duration::from_secs(30));
         server
@@ -147,7 +152,10 @@ impl Server {
             ("jsonrpc", json::s("2.0")),
             ("id", json::i(id)),
             ("method", json::s("tools/call")),
-            ("params", json::obj(vec![("name", json::s(tool)), ("arguments", args)])),
+            (
+                "params",
+                json::obj(vec![("name", json::s(tool)), ("arguments", args)]),
+            ),
         ]);
         self.write(&json::dumps(&request));
         id
@@ -160,7 +168,11 @@ impl Server {
 
     /// The result object of response `id`, or None after `limit`.
     pub fn wait_for(&mut self, id: i64, limit: std::time::Duration) -> Option<Value> {
-        if let Some(pos) = self.early.iter().position(|msg| msg.get("id") == Some(&json::i(id))) {
+        if let Some(pos) = self
+            .early
+            .iter()
+            .position(|msg| msg.get("id") == Some(&json::i(id)))
+        {
             return self.early.remove(pos).get("result").cloned();
         }
         let deadline = std::time::Instant::now() + limit;
@@ -213,7 +225,10 @@ pub fn tool_text(result: &Value) -> (String, bool) {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let is_error = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
+    let is_error = result
+        .get("isError")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     (text, is_error)
 }
 
@@ -233,9 +248,9 @@ pub fn without_no_effect_help(text: &str) -> String {
             skipping = false;
         }
         let entry = line.starts_with("  -") && !line.starts_with("   ");
-        let flag = ["--replica", "--force-refresh"]
-            .iter()
-            .find(|flag| entry && (trimmed.starts_with(&format!("{flag} ")) || trimmed.trim_end() == **flag));
+        let flag = ["--replica", "--force-refresh"].iter().find(|flag| {
+            entry && (trimmed.starts_with(&format!("{flag} ")) || trimmed.trim_end() == **flag)
+        });
         if let Some(flag) = flag {
             out.push_str(&format!("  {flag}\n"));
             skipping = true;

@@ -330,11 +330,20 @@ fn exactly_the_pure_readers_carry_read_only_hint() {
         .unwrap();
     let out = child.wait_with_output().unwrap();
     let reply = json::parse(String::from_utf8_lossy(&out.stdout).lines().next().unwrap()).unwrap();
-    let tools = reply.get("result").unwrap().get("tools").and_then(Value::as_array).unwrap();
-    assert_eq!(tools.len(), 62);
+    let tools = reply
+        .get("result")
+        .unwrap()
+        .get("tools")
+        .and_then(Value::as_array)
+        .unwrap();
+    assert_eq!(tools.len(), 64);
     let mut marked: Vec<String> = Vec::new();
     for tool in tools {
-        let name = tool.get("name").and_then(Value::as_str).unwrap().to_string();
+        let name = tool
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap()
+            .to_string();
         if let Some(note) = tool.get("annotations") {
             assert_eq!(note.get("readOnlyHint"), Some(&Value::Bool(true)), "{name}");
             marked.push(name);
@@ -342,10 +351,25 @@ fn exactly_the_pure_readers_carry_read_only_hint() {
     }
     marked.sort();
     let want = [
-        "get_agent_relations", "get_agent_status", "get_agent_tree", "get_available_tasks",
-        "get_conflicts", "get_contention_hotspots", "get_file_agent_map", "get_hand_backs",
-        "get_lock_status", "get_pending_spawns", "is_subagent_stop_requested", "list_agents",
-        "list_locks", "plan_get", "query_tasks", "seal_check", "seal_ls", "status",
+        "get_agent_relations",
+        "get_agent_status",
+        "get_agent_tree",
+        "get_available_tasks",
+        "get_conflicts",
+        "get_contention_hotspots",
+        "get_file_agent_map",
+        "get_hand_backs",
+        "get_lock_status",
+        "get_pending_spawns",
+        "is_subagent_stop_requested",
+        "list_agents",
+        "list_locks",
+        "plan_get",
+        "query_tasks",
+        "seal_check",
+        "seal_ls",
+        "status",
+        "validate_wave",
     ];
     assert_eq!(marked, want);
 }
@@ -363,8 +387,18 @@ fn every_message_naming_a_harness_disabled_tool_is_cut() {
         .flat_map(|(_, t)| t.iter().copied().filter(|t| t.contains('_')))
         .collect();
     let mut walked = 0;
-    for file in ["act_board", "act_lock", "act_identity", "act_view", "engine", "hooks", "waits", "house"] {
-        let text = std::fs::read_to_string(format!("{}/src/{file}.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    for file in [
+        "act_board",
+        "act_lock",
+        "act_identity",
+        "act_view",
+        "engine",
+        "hooks",
+        "waits",
+        "house",
+    ] {
+        let text = std::fs::read_to_string(format!("{}/src/{file}.rs", env!("CARGO_MANIFEST_DIR")))
+            .unwrap();
         let body = text.split("#[cfg(test)]").next().unwrap();
         for line in body.lines() {
             for (i, lit) in line.split('"').enumerate() {

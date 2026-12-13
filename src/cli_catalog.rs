@@ -23,9 +23,27 @@ pub const SUBCOMMAND_DEST: &str = "command";
 pub const NO_EFFECT: Option<&str> = Some("No effect since 1.0 (accepted for 0.8.0 scripts)");
 
 pub static TOP_ARGS: &[Arg] = &[
-    Arg { flags: &["-h", "--help"], dest: "help", kind: Kind::Help, ty: Ty::Str, nargs: Nargs::Zero, choices: &[], help: Some("show this help message and exit"), required: false },
+    Arg {
+        flags: &["-h", "--help"],
+        dest: "help",
+        kind: Kind::Help,
+        ty: Ty::Str,
+        nargs: Nargs::Zero,
+        choices: &[],
+        help: Some("show this help message and exit"),
+        required: false,
+    },
     // 1.1.0 addition.
-    Arg { flags: &["-V", "--version"], dest: "version", kind: Kind::Version, ty: Ty::Str, nargs: Nargs::Zero, choices: &[], help: Some("show program's version number and exit"), required: false },
+    Arg {
+        flags: &["-V", "--version"],
+        dest: "version",
+        kind: Kind::Version,
+        ty: Ty::Str,
+        nargs: Nargs::Zero,
+        choices: &[],
+        help: Some("show program's version number and exit"),
+        required: false,
+    },
 ];
 
 pub static COMMANDS: &[Command] = &[

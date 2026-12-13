@@ -93,7 +93,12 @@ fn os_fill(buf: &mut [u8]) -> Result<(), Error> {
 
 #[cfg(all(
     unix,
-    not(any(target_os = "linux", target_os = "android", target_os = "macos", target_os = "ios"))
+    not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios"
+    ))
 ))]
 fn os_fill(buf: &mut [u8]) -> Result<(), Error> {
     dev_urandom(buf)
@@ -147,7 +152,9 @@ mod tests {
     fn hex_is_lowercase_and_twice_as_long() {
         let token = hex(16).unwrap();
         assert_eq!(token.len(), 32);
-        assert!(token.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
+        assert!(token
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')));
         assert_ne!(token, hex(16).unwrap());
     }
 }

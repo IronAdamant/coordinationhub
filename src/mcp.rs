@@ -24,7 +24,11 @@ impl AgentsFile {
             a
         } else {
             let g = root.join("GEMINI.md");
-            if g.is_file() { g } else { a }
+            if g.is_file() {
+                g
+            } else {
+                a
+            }
         };
         let stamp = stamp(&path);
         AgentsFile { path, stamp }
@@ -148,7 +152,11 @@ pub fn serve(
                     .get("params")
                     .cloned()
                     .unwrap_or(Value::Object(vec![]));
-                let name = params.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                let name = params
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 let arguments = params
                     .get("arguments")
                     .cloned()
@@ -169,11 +177,14 @@ pub fn serve(
                     None => {
                         let mut engine = engine.lock().map_err(|err| err.to_string())?;
                         let result = reply(adapted(engine.call(&name, &arguments), Some(&surface)));
-                        Some(ok(id, if name == "status" && surface.configured() {
-                            with_groups(result, &surface)
-                        } else {
-                            result
-                        }))
+                        Some(ok(
+                            id,
+                            if name == "status" && surface.configured() {
+                                with_groups(result, &surface)
+                            } else {
+                                result
+                            },
+                        ))
                     }
                 }
             }
@@ -302,7 +313,12 @@ pub fn tools_list_for(engine: &Engine, surface: &Surface) -> Value {
 /// groups on one line.
 fn with_groups(result: Value, surface: &Surface) -> Value {
     let (text, is_error) = match (
-        result.get("content").and_then(Value::as_array).and_then(|items| items.first()).and_then(|item| item.get("text")).and_then(Value::as_str),
+        result
+            .get("content")
+            .and_then(Value::as_array)
+            .and_then(|items| items.first())
+            .and_then(|item| item.get("text"))
+            .and_then(Value::as_str),
         result.get("isError").and_then(Value::as_bool),
     ) {
         (Some(text), Some(false)) => (text.to_string(), false),
@@ -318,7 +334,10 @@ fn with_groups(result: Value, surface: &Surface) -> Value {
     }
     pairs.push(("tool_groups".into(), json::s(surface.active_groups())));
     if !surface.warnings().is_empty() {
-        pairs.push(("tool_groups_warning".into(), json::s(surface.warnings().join("\n"))));
+        pairs.push((
+            "tool_groups_warning".into(),
+            json::s(surface.warnings().join("\n")),
+        ));
     }
     content(&json::dumps_tight(&Value::Object(pairs)), is_error)
 }
@@ -494,7 +513,11 @@ fn read_line(reader: &mut impl BufRead, cap: usize) -> io::Result<Line> {
         }
         reader.consume(take);
         if done {
-            return Ok(if too_long { Line::TooLong } else { Line::Text(line) });
+            return Ok(if too_long {
+                Line::TooLong
+            } else {
+                Line::Text(line)
+            });
         }
     }
 }
@@ -540,16 +563,18 @@ pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Frame> {
         if let Some((name, value)) = text.split_once(':') {
             if name.trim().eq_ignore_ascii_case("content-length") {
                 let value = value.trim();
-                length = Some(if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-                    value.parse::<usize>().map_err(|_| {
+                length = Some(
+                    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+                        value.parse::<usize>().map_err(|_| {
                         format!("Content-Length {value} is larger than the {MAX_FRAME} bytes a frame may have")
                     })
-                } else {
-                    Err(format!(
-                        "Content-Length must be a whole number of bytes (got {})",
-                        json::dumps(&json::s(value.chars().take(40).collect::<String>()))
-                    ))
-                });
+                    } else {
+                        Err(format!(
+                            "Content-Length must be a whole number of bytes (got {})",
+                            json::dumps(&json::s(value.chars().take(40).collect::<String>()))
+                        ))
+                    },
+                );
             }
         }
         line = match read_line(reader, MAX_HEADER_LINE)? {
@@ -577,7 +602,10 @@ fn is_header(line: &[u8]) -> bool {
     let Some(colon) = line.iter().position(|byte| *byte == b':') else {
         return false;
     };
-    colon > 0 && line[..colon].iter().all(|byte| byte.is_ascii_alphabetic() || *byte == b'-')
+    colon > 0
+        && line[..colon]
+            .iter()
+            .all(|byte| byte.is_ascii_alphabetic() || *byte == b'-')
 }
 
 fn read_body(reader: &mut impl BufRead, len: usize) -> io::Result<Frame> {

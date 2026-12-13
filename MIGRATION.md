@@ -111,6 +111,13 @@ Each item has a test in `tests/seals.rs`.
 - **`coordinationhub seals [--json] [--owner A] [--state open|done|superseded] [--prefix P] [--limit N]`** is new: the `seal_ls` reply (`--json`) or one line per seal, exit 0 (`{"seals":[]}` with no store), 2 on bad arguments. It changes nothing and, like `gate` and `plan`, is not in the top-level help or the goldens.
 - **Seal items tolerate unknown keys** (ignored, never stored, granting nothing); pinned by a test in `tests/seals.rs`.
 
+### Changed in 1.7.0 for agents: gate scope, depth cap, `validate_wave`, `seam_defect`
+
+- **`coordinationhub gate` enforces declared `scope`** (prefixes and `*`/`?`/`**` globs) even without prior `acquire_lock`, returning `scope_violation` and exit `1`.
+- **Relative lock and scope paths anchor against `--project-root`** instead of process CWD.
+- **`register_agent` caps lineage depth at `max_coordinator_depth = 2`** (`D0 -> D1 -> D2 -> STOP`) and refuses self-parenting, cycles, and unregistered/dangling parent chains.
+- **`validate_wave` (group `locks`, `readOnlyHint: true`) and `seam_defect` (group `seals`)** bring the MCP surface to 64 tools (19 pure readers); additive CLI commands `validate-wave` and `seam-defect` dispatch before argparse so top-level help and goldens are unchanged.
+
 ### Changed in 1.3.0 for agents
 
 Locks, hooks and CLI output. Each item below has a test in `tests/locks_hooks_cli.rs`.

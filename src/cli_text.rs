@@ -4,7 +4,11 @@ use crate::json::Value;
 
 pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)]) -> i32 {
     let id = pos.first().map(|s| s.as_str()).unwrap_or("");
-    let flag = |key: &str| kv.iter().find(|(name, _)| name == key).map(|(_, v)| v.as_str());
+    let flag = |key: &str| {
+        kv.iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, v)| v.as_str())
+    };
     match command {
         "status" => render_status(value),
         "register" => {
@@ -24,7 +28,10 @@ pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)
             }
         }
         "heartbeat" => {
-            let updated = value.get("updated").and_then(Value::as_bool).unwrap_or(false);
+            let updated = value
+                .get("updated")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             println!("Heartbeat: {id} — updated: {}", py_bool(updated));
         }
         "deregister" => {
@@ -93,7 +100,11 @@ pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)
                 let pending = join_strings(value, "pending_acks");
                 println!(
                     "  Pending acks: {}",
-                    if pending.is_empty() { "(none)".to_string() } else { pending }
+                    if pending.is_empty() {
+                        "(none)".to_string()
+                    } else {
+                        pending
+                    }
                 );
             } else {
                 println!("Broadcast from {id}");
@@ -151,7 +162,9 @@ pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)
             );
         }
         "assign-task" => match value.get("reason").and_then(Value::as_str) {
-            Some("already_assigned") => println!("Assignment refused: {}", py_get(value, "error", "")),
+            Some("already_assigned") => {
+                println!("Assignment refused: {}", py_get(value, "error", ""))
+            }
             Some("task_not_found") => println!("Task not found: {id}"),
             _ => println!(
                 "Task assigned: {id} → {}",
@@ -177,10 +190,7 @@ pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)
                 "Intent declared: {id} → {}",
                 pos.get(1).map(|s| s.as_str()).unwrap_or("")
             );
-            println!(
-                "  Intent: {}",
-                pos.get(2).map(|s| s.as_str()).unwrap_or("")
-            );
+            println!("  Intent: {}", pos.get(2).map(|s| s.as_str()).unwrap_or(""));
         }
         "get-work-intents" => render_intents(value),
         "clear-work-intent" => println!("Intent cleared: {id}"),
@@ -232,7 +242,10 @@ pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)
         }
         "claim-leadership" => {
             if truthy(value.get("claimed")) {
-                println!("Leadership claimed: {}", py_get(value, "lease_name", "None"));
+                println!(
+                    "Leadership claimed: {}",
+                    py_get(value, "lease_name", "None")
+                );
                 println!("  Holder: {}", py_get(value, "holder_id", "None"));
                 println!("  TTL: {}s", py_get(value, "ttl", "None"));
                 println!("  Expires at: {}", py_get(value, "expires_at", "None"));
@@ -293,10 +306,7 @@ pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)
                 pos.get(1).map(|s| s.as_str()).unwrap_or("")
             );
             println!("  From: {id}");
-            println!(
-                "  Type: {}",
-                pos.get(2).map(|s| s.as_str()).unwrap_or("")
-            );
+            println!("  Type: {}", pos.get(2).map(|s| s.as_str()).unwrap_or(""));
         }
         "validate-spec" => {
             if value.get("valid").and_then(Value::as_bool) == Some(true) {
@@ -334,7 +344,11 @@ pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)
                 println!("Lineage for {id}:");
                 println!(
                     "  Ancestors: {}",
-                    if ancestors.is_empty() { "(none)" } else { &ancestors }
+                    if ancestors.is_empty() {
+                        "(none)"
+                    } else {
+                        &ancestors
+                    }
                 );
                 println!(
                     "  Descendants: {}",
@@ -350,19 +364,17 @@ pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)
             println!("Released: {}", py_seq(value, "released"));
             println!("Timed out: {}", py_seq(value, "timed_out"));
         }
-        "wait-for-task" => {
-            match value.get("status").and_then(Value::as_str) {
-                Some("completed") => println!("Task completed: {id}"),
-                Some("failed") => {
-                    println!("Task failed: {id}");
-                    if truthy(value.get("error")) {
-                        println!("  Error: {}", py_get(value, "error", "None"));
-                    }
+        "wait-for-task" => match value.get("status").and_then(Value::as_str) {
+            Some("completed") => println!("Task completed: {id}"),
+            Some("failed") => {
+                println!("Task failed: {id}");
+                if truthy(value.get("error")) {
+                    println!("  Error: {}", py_get(value, "error", "None"));
                 }
-                Some("not_found") => println!("Task not found: {id}"),
-                _ => println!("Timeout waiting for: {id}"),
             }
-        }
+            Some("not_found") => println!("Task not found: {id}"),
+            _ => println!("Timeout waiting for: {id}"),
+        },
         "wait-for-handoff" => {
             if value.get("timed_out").and_then(Value::as_bool) == Some(true) {
                 println!("Timed out waiting for handoff {id}");
@@ -399,7 +411,10 @@ pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)
         }
         "acknowledge-broadcast" => {
             if value.get("acknowledged").and_then(Value::as_bool) == Some(true) {
-                println!("Acknowledged broadcast {id} by {}", pos.get(1).map(|s| s.as_str()).unwrap_or(""));
+                println!(
+                    "Acknowledged broadcast {id} by {}",
+                    pos.get(1).map(|s| s.as_str()).unwrap_or("")
+                );
             } else {
                 println!("Failed: {}", text(value, "reason"));
             }
@@ -411,7 +426,10 @@ pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)
             println!("Messages for {id}: {count}");
             if let Some(items) = items {
                 for item in items {
-                    let read = item.get("read_at").map(|v| !matches!(v, Value::Null)).unwrap_or(false);
+                    let read = item
+                        .get("read_at")
+                        .map(|v| !matches!(v, Value::Null))
+                        .unwrap_or(false);
                     println!(
                         "  From: {} | Type: {} | Read: {}",
                         text(item, "from_agent_id"),
@@ -449,7 +467,10 @@ pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)
                 text(value, "agent_id")
             };
             println!("Agent: {shown}");
-            let status = value.get("status").and_then(Value::as_str).unwrap_or("unknown");
+            let status = value
+                .get("status")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
             println!("  Status: {status}");
             let task = py_field(value, "current_task", "(none)");
             println!("  Task: {task}");
@@ -573,7 +594,10 @@ pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)
         }
         "wait-for-broadcast-acks" => {
             if value.get("timed_out").and_then(Value::as_bool) == Some(true) {
-                let reason = value.get("reason").and_then(Value::as_str).unwrap_or("timeout");
+                let reason = value
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("timeout");
                 println!("Timed out waiting for broadcast acks: {reason}");
             } else {
                 println!(
@@ -824,14 +848,23 @@ fn render_lock_list_reply(value: &Value) {
         value
             .get(key)
             .and_then(Value::as_array)
-            .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default()
     };
     if value.get("acquired_paths").is_some() {
         for path in list("acquired_paths") {
             println!("LOCKED: {path}");
         }
-        let conflicts = value.get("conflicts").and_then(Value::as_array).unwrap_or(&[]);
+        let conflicts = value
+            .get("conflicts")
+            .and_then(Value::as_array)
+            .unwrap_or(&[]);
         for conflict in conflicts {
             eprintln!(
                 "FAILED: {} is locked by {}",
@@ -857,7 +890,11 @@ fn render_lock_list_reply(value: &Value) {
         println!("RELEASED: {path}");
     }
     for row in value.get("failed").and_then(Value::as_array).unwrap_or(&[]) {
-        println!("FAILED: {}: {}", text(row, "document_path"), text(row, "reason"));
+        println!(
+            "FAILED: {}: {}",
+            text(row, "document_path"),
+            text(row, "reason")
+        );
     }
 }
 
@@ -876,10 +913,7 @@ fn render_lock(command: &str, value: &Value, path: &str) {
         println!("REFRESHED: {path}");
         println!("  Expires: {}", raw(value, "expires_at"));
     } else if command == "acquire-lock" {
-        eprintln!(
-            "FAILED: {path} is locked by {}",
-            text(value, "locked_by")
-        );
+        eprintln!("FAILED: {path} is locked by {}", text(value, "locked_by"));
         eprintln!("  Expires: {}", raw(value, "expires_at"));
     } else {
         println!("FAILED: {}", text(value, "reason"));
@@ -903,7 +937,10 @@ fn render_lock_list(value: &Value) {
         println!("  {}", text(lock, "document_path"));
         println!("    Held by: {}", text(lock, "locked_by"));
         println!("    Type: {}", text(lock, "lock_type"));
-        let expires = lock.get("expires_at").and_then(Value::as_f64).unwrap_or(0.0);
+        let expires = lock
+            .get("expires_at")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
         println!("    Expires: {expires:.0}");
     }
 }
@@ -967,7 +1004,10 @@ fn task_rows(value: &Value) -> Vec<(usize, Value)> {
         walk(value, 0, &mut out);
     } else if let Some(items) = value.get("subtasks").and_then(Value::as_array) {
         out.extend(items.iter().map(|item| (0, item.clone())));
-    } else if let Some(task) = value.get("task").filter(|task| matches!(task, Value::Object(_))) {
+    } else if let Some(task) = value
+        .get("task")
+        .filter(|task| matches!(task, Value::Object(_)))
+    {
         out.push((0, task.clone()));
     }
     out
@@ -1017,7 +1057,10 @@ fn render_available(value: &Value) {
 }
 
 fn render_conflicts(value: &Value) {
-    let items = value.get("conflicts").and_then(Value::as_array).unwrap_or(&[]);
+    let items = value
+        .get("conflicts")
+        .and_then(Value::as_array)
+        .unwrap_or(&[]);
     if items.is_empty() {
         println!("No conflicts recorded");
         return;
@@ -1060,7 +1103,10 @@ fn render_intents(value: &Value) {
 
 fn render_leader(value: &Value, full: bool) {
     let leader = value.get("leader");
-    if leader.map(|item| matches!(item, Value::Null)).unwrap_or(true) {
+    if leader
+        .map(|item| matches!(item, Value::Null))
+        .unwrap_or(true)
+    {
         if full {
             println!("No active coordinator leader");
         } else {
@@ -1081,7 +1127,10 @@ fn render_leader(value: &Value, full: bool) {
 
 fn render_ha(value: &Value) {
     let leader = value.get("leader");
-    if leader.map(|item| matches!(item, Value::Null)).unwrap_or(true) {
+    if leader
+        .map(|item| matches!(item, Value::Null))
+        .unwrap_or(true)
+    {
         println!("No active coordinator lease");
         return;
     }
@@ -1142,7 +1191,11 @@ fn render_dashboard(value: &Value) {
             } else {
                 ""
             };
-            println!("  {}: {}{stale}", text(item, "agent_id"), text(item, "status"));
+            println!(
+                "  {}: {}{stale}",
+                text(item, "agent_id"),
+                text(item, "status")
+            );
         }
     }
     println!("\nLocks ({}):", locks.map(|i| i.len()).unwrap_or(0));
@@ -1171,7 +1224,11 @@ fn render_dashboard(value: &Value) {
 
 /// One lock for `agent-status`: path, type, lines, and when it runs out.
 fn lock_line(lock: &Value) -> String {
-    let mut line = format!("{} ({}", text(lock, "document_path"), text(lock, "lock_type"));
+    let mut line = format!(
+        "{} ({}",
+        text(lock, "document_path"),
+        text(lock, "lock_type")
+    );
     if let (Some(start), Some(end)) = (
         lock.get("region_start").and_then(Value::as_i64),
         lock.get("region_end").and_then(Value::as_i64),
@@ -1179,7 +1236,11 @@ fn lock_line(lock: &Value) -> String {
         line.push_str(&format!(", lines {start}-{end}"));
     }
     if let Some(at) = lock.get("expires_at").and_then(Value::as_f64) {
-        let verb = if at <= crate::util::now() { "expired" } else { "expires" };
+        let verb = if at <= crate::util::now() {
+            "expired"
+        } else {
+            "expires"
+        };
         line.push_str(&format!(", {verb} {}", crate::util::local_stamp(at)));
     }
     line.push(')');

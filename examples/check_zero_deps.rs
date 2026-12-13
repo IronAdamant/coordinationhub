@@ -42,12 +42,19 @@ impl Toml {
         match self {
             Toml::Text(text) => coordinationhub::argparse::py_repr(text),
             Toml::Raw(raw) => raw.clone(),
-            Toml::List(items) => format!("[{}]", items.iter().map(Toml::repr).collect::<Vec<_>>().join(", ")),
+            Toml::List(items) => format!(
+                "[{}]",
+                items.iter().map(Toml::repr).collect::<Vec<_>>().join(", ")
+            ),
             Toml::Table(pairs) => format!(
                 "{{{}}}",
                 pairs
                     .iter()
-                    .map(|(key, value)| format!("{}: {}", coordinationhub::argparse::py_repr(key), value.repr()))
+                    .map(|(key, value)| format!(
+                        "{}: {}",
+                        coordinationhub::argparse::py_repr(key),
+                        value.repr()
+                    ))
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
@@ -76,7 +83,8 @@ impl Reader<'_> {
         }
         let start = self.at;
         while self.at < self.text.len()
-            && (self.text[self.at].is_ascii_alphanumeric() || matches!(self.text[self.at], b'_' | b'-'))
+            && (self.text[self.at].is_ascii_alphanumeric()
+                || matches!(self.text[self.at], b'_' | b'-'))
         {
             self.at += 1;
         }
@@ -107,7 +115,8 @@ impl Reader<'_> {
                 self.at += 1;
                 let mut out = String::new();
                 while self.at < self.text.len() && self.text[self.at] != first {
-                    if first == b'"' && self.text[self.at] == b'\\' && self.at + 1 < self.text.len() {
+                    if first == b'"' && self.text[self.at] == b'\\' && self.at + 1 < self.text.len()
+                    {
                         self.at += 1;
                         out.push(match self.text[self.at] {
                             b'n' => '\n',
@@ -120,7 +129,9 @@ impl Reader<'_> {
                             .and_then(|rest| rest.chars().next())
                             .map(char::len_utf8)
                             .unwrap_or(1);
-                        out.push_str(&String::from_utf8_lossy(&self.text[self.at..self.at + ch_len]));
+                        out.push_str(&String::from_utf8_lossy(
+                            &self.text[self.at..self.at + ch_len],
+                        ));
                         self.at += ch_len - 1;
                     }
                     self.at += 1;
@@ -166,10 +177,14 @@ impl Reader<'_> {
             }
             _ => {
                 let start = self.at;
-                while self.at < self.text.len() && !matches!(self.text[self.at], b',' | b'}' | b']' | b'\n' | b'#') {
+                while self.at < self.text.len()
+                    && !matches!(self.text[self.at], b',' | b'}' | b']' | b'\n' | b'#')
+                {
                     self.at += 1;
                 }
-                let raw = String::from_utf8_lossy(&self.text[start..self.at]).trim().to_string();
+                let raw = String::from_utf8_lossy(&self.text[start..self.at])
+                    .trim()
+                    .to_string();
                 Toml::Raw(match raw.as_str() {
                     "true" => "True".into(),
                     "false" => "False".into(),
@@ -268,7 +283,11 @@ fn other_dependencies(text: &str) -> Vec<(String, String)> {
 
 /// A table key as Cargo.toml would spell it in a header.
 fn quote_key(key: &str) -> String {
-    if !key.is_empty() && key.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-') {
+    if !key.is_empty()
+        && key
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+    {
         key.to_string()
     } else {
         format!("'{key}'")
@@ -279,7 +298,10 @@ fn quote_key(key: &str) -> String {
 fn parse(text: &str) -> Vec<(String, Toml)> {
     let mut root: Vec<(String, Toml)> = Vec::new();
     let mut current: Vec<String> = Vec::new();
-    let mut reader = Reader { text: text.as_bytes(), at: 0 };
+    let mut reader = Reader {
+        text: text.as_bytes(),
+        at: 0,
+    };
     loop {
         reader.skip_blank();
         if reader.at >= reader.text.len() {
@@ -340,7 +362,10 @@ pub fn problems(text: &str) -> Vec<String> {
 }
 
 fn main() {
-    let root = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let root = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     let text = match std::fs::read_to_string(root.join("Cargo.toml")) {
         Ok(text) => text,
         Err(err) => {

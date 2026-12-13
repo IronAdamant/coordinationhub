@@ -33,7 +33,8 @@ fn span(start: Option<i64>, end: Option<i64>) -> Option<(i64, i64)> {
 /// Checks a region given to acquire_lock, release_lock or refresh_lock:
 /// both ends or neither, each 1 or more, start not after end.
 pub fn check_region(start: Option<i64>, end: Option<i64>) -> Result<(), String> {
-    const RULE: &str = "a region is an inclusive, 1-based line range: region_start <= region_end, both 1 or more";
+    const RULE: &str =
+        "a region is an inclusive, 1-based line range: region_start <= region_end, both 1 or more";
     match (start, end) {
         (None, None) => Ok(()),
         (Some(_), None) => Err(format!(
@@ -301,8 +302,21 @@ fn blocking_locks(
 /// The live locks of other agents that would stop `agent_id` writing the
 /// whole file `norm` in `worktree` (any region, any lock type): what the
 /// write hook's exclusive lock would run into. For `coordinationhub gate`.
-pub fn write_blockers(state: &State, norm: &str, agent_id: &str, worktree: Option<&str>) -> Vec<Lock> {
-    blocking_locks(state, norm, agent_id, "exclusive", (None, None), worktree, util::now())
+pub fn write_blockers(
+    state: &State,
+    norm: &str,
+    agent_id: &str,
+    worktree: Option<&str>,
+) -> Vec<Lock> {
+    blocking_locks(
+        state,
+        norm,
+        agent_id,
+        "exclusive",
+        (None, None),
+        worktree,
+        util::now(),
+    )
 }
 
 /// True when `agent_id` already holds exactly this lock (a re-acquire
@@ -327,10 +341,9 @@ fn holds_same(
 pub const MAX_PATHS: usize = 500;
 
 /// The paths of a call that passed `document_path` as a list, each as
-/// given and normalised (relative paths resolve against the working
-/// directory, as for one path, so the normalised form is not passed on),
-/// duplicates dropped (first one kept), at least one and at most
-/// `MAX_PATHS`.
+/// given and normalised (relative paths resolve against `project_root`
+/// when set, else the working directory), duplicates dropped (first one
+/// kept), at least one and at most `MAX_PATHS`.
 pub fn path_list(
     tool: &str,
     items: &[Value],
@@ -402,13 +415,24 @@ pub fn acquire_many(
     if !best_effort {
         for (_, norm) in paths {
             if let Some(area) = crate::act_seal::superseded_for(state, norm) {
-                blocked.push((norm.clone(), Blocked::Paused(crate::act_seal::refusal(area, norm))));
+                blocked.push((
+                    norm.clone(),
+                    Blocked::Paused(crate::act_seal::refusal(area, norm)),
+                ));
                 continue;
             }
             if holds_same(state, norm, agent_id, region, worktree.as_deref()) {
                 continue;
             }
-            let held = blocking_locks(state, norm, agent_id, lock_type, region, worktree.as_deref(), now);
+            let held = blocking_locks(
+                state,
+                norm,
+                agent_id,
+                lock_type,
+                region,
+                worktree.as_deref(),
+                now,
+            );
             if !held.is_empty() && !force {
                 blocked.push((norm.clone(), Blocked::Held(held)));
             } else if let Some(hit) = scope_violation(state, norm, agent_id, project_root) {
@@ -418,7 +442,15 @@ pub fn acquire_many(
         for (norm, why) in &blocked {
             if let Blocked::Held(held) = why {
                 for lock in held {
-                    record_conflict(state, norm, &lock.locked_by, agent_id, "denied", "rejected", None);
+                    record_conflict(
+                        state,
+                        norm,
+                        &lock.locked_by,
+                        agent_id,
+                        "denied",
+                        "rejected",
+                        None,
+                    );
                 }
             }
         }
@@ -429,7 +461,16 @@ pub fn acquire_many(
         let before = state.locks.iter().map(|lock| lock.id).max().unwrap_or(0);
         for (given, norm) in paths {
             let reply = acquire(
-                state, given, agent_id, lock_type, ttl, force, region.0, region.1, project_root, attempt,
+                state,
+                given,
+                agent_id,
+                lock_type,
+                ttl,
+                force,
+                region.0,
+                region.1,
+                project_root,
+                attempt,
             );
             if reply.get("acquired").and_then(Value::as_bool) == Some(true) {
                 acquired.push(norm.clone());
@@ -447,7 +488,13 @@ pub fn acquire_many(
                 (Some(_), _) => Blocked::Paused(reply.clone()),
                 (None, Some(hit)) => Blocked::Scope(hit.clone()),
                 (None, None) => Blocked::Held(blocking_locks(
-                    state, norm, agent_id, lock_type, region, worktree.as_deref(), now,
+                    state,
+                    norm,
+                    agent_id,
+                    lock_type,
+                    region,
+                    worktree.as_deref(),
+                    now,
                 )),
             };
             blocked.push((norm.clone(), why));
@@ -457,7 +504,9 @@ pub fn acquire_many(
             // transaction; if a path still failed, take back the locks this
             // call created so the call stays all or nothing.
             state.locks.retain(|lock| {
-                !(lock.id > before && lock.locked_by == agent_id && acquired.contains(&lock.document_path))
+                !(lock.id > before
+                    && lock.locked_by == agent_id
+                    && acquired.contains(&lock.document_path))
             });
             acquired.clear();
             warnings.clear();
@@ -485,7 +534,13 @@ pub fn acquire_many(
             }
             Blocked::Scope(hit) => scope.push(hit.clone()),
             Blocked::Paused(reply) => {
-                let keep = ["document_path", "superseded", "replaced_by", "reason", "error"];
+                let keep = [
+                    "document_path",
+                    "superseded",
+                    "replaced_by",
+                    "reason",
+                    "error",
+                ];
                 let pairs = reply
                     .as_object()
                     .unwrap_or(&[])
@@ -508,7 +563,14 @@ pub fn acquire_many(
     let failed: Vec<Value> = blocked.iter().map(|(norm, _)| json::s(norm)).collect();
     let mut reply = vec![
         ("acquired", json::b(all)),
-        ("mode", json::s(if best_effort { "best_effort" } else { "all_or_nothing" })),
+        (
+            "mode",
+            json::s(if best_effort {
+                "best_effort"
+            } else {
+                "all_or_nothing"
+            }),
+        ),
         ("locked_by", holder),
         ("acquired_paths", json::string_list(&acquired)),
         ("failed_paths", json::arr(failed)),
@@ -585,40 +647,22 @@ fn worktree_ok(stored: &Option<String>, wanted: Option<&str>) -> bool {
     }
 }
 
-fn scope_violation(
+/// Returns a structured `scope_violation` payload when `agent_id` has a
+/// non-empty declared `scope` in `responsibilities` and `norm` lies outside
+/// every declared prefix or glob. Used by `acquire_lock`, `acquire_many`, and
+/// read-only `coordinationhub gate`.
+pub fn scope_violation(
     state: &State,
     norm: &str,
     agent_id: &str,
     project_root: Option<&Path>,
 ) -> Option<Value> {
-    let resp = state
-        .responsibilities
-        .iter()
-        .find(|row| row.agent_id == agent_id)?;
-    let raw = resp.scope.as_deref()?;
-    if raw.is_empty() {
-        return None;
-    }
-    let Ok(parsed) = json::parse_stored(raw) else {
-        return None;
-    };
-    let items = parsed.as_array()?;
-    if items.is_empty() {
-        return None;
-    }
-    let prefixes: Vec<String> = items
-        .iter()
-        .filter_map(Value::as_str)
-        .map(|s| s.to_string())
-        .collect();
+    let prefixes = agent_scope(state, agent_id);
     if prefixes.is_empty() {
         return None;
     }
     for prefix in &prefixes {
-        let norm_scope = normalize_path(prefix, project_root)
-            .trim_end_matches('/')
-            .to_string();
-        if norm == norm_scope || norm.starts_with(&(norm_scope.clone() + "/")) {
+        if scope_entry_covers(prefix, norm, project_root) {
             return None;
         }
     }
@@ -633,6 +677,315 @@ fn scope_violation(
                 json::py_repr(&shown)
             )),
         ),
+    ]))
+}
+
+/// The declared scope globs/prefixes of `agent_id` (empty if none declared).
+pub fn agent_scope(state: &State, agent_id: &str) -> Vec<String> {
+    let Some(resp) = state
+        .responsibilities
+        .iter()
+        .find(|row| row.agent_id == agent_id)
+    else {
+        return Vec::new();
+    };
+    let Some(raw) = resp.scope.as_deref().filter(|s| !s.is_empty()) else {
+        return Vec::new();
+    };
+    let Ok(parsed) = json::parse_stored(raw) else {
+        return Vec::new();
+    };
+    let Some(items) = parsed.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Splits a normalized `/` path into `(root_prefix, relative_body)`.
+/// Project-relative paths have prefix `""`; POSIX absolute have `"/"`;
+/// UNC paths have `"//"`; Windows drive paths have `"X:/"`.
+fn split_root_prefix(norm: &str) -> (&str, &str) {
+    let bytes = norm.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/' {
+        return (&norm[..3], &norm[3..]);
+    }
+    if bytes.len() == 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return (norm, "");
+    }
+    if let Some(rest) = norm.strip_prefix("//") {
+        return ("//", rest);
+    }
+    if let Some(rest) = norm.strip_prefix('/') {
+        return ("/", rest);
+    }
+    ("", norm)
+}
+
+fn prefixes_equal(a: &str, b: &str) -> bool {
+    if a.len() == 3 && b.len() == 3 && a.as_bytes()[1] == b':' && b.as_bytes()[1] == b':' {
+        return a.eq_ignore_ascii_case(b);
+    }
+    a == b
+}
+
+/// True when `scope_entry` (prefix or glob, anchored against `project_root`)
+/// covers normalized path `norm`.
+fn scope_entry_covers(scope_entry: &str, norm: &str, project_root: Option<&Path>) -> bool {
+    let norm_scope = normalize_path(scope_entry, project_root);
+    let (pfx_s, body_s) = split_root_prefix(&norm_scope);
+    let (pfx_n, body_n) = split_root_prefix(norm);
+    if !prefixes_equal(pfx_s, pfx_n) {
+        return false;
+    }
+    let trimmed_s = body_s.trim_end_matches('/');
+    if trimmed_s.is_empty() || trimmed_s == "." {
+        return true;
+    }
+    if trimmed_s.contains('*') || trimmed_s.contains('?') {
+        return crate::act_seal::glob_covers(trimmed_s, body_n);
+    }
+    let trimmed_n = body_n.trim_end_matches('/');
+    trimmed_n == trimmed_s || trimmed_n.starts_with(&format!("{trimmed_s}/"))
+}
+
+/// Exact product-automaton intersection of two single-segment glob patterns
+/// (`*` = 0+ chars, `?` = 1 char) over non-empty segment strings.
+fn segment_patterns_overlap(a_str: &str, b_str: &str) -> bool {
+    let a: Vec<char> = a_str.chars().collect();
+    let b: Vec<char> = b_str.chars().collect();
+    let rows = a.len() + 1;
+    let cols = b.len() + 1;
+    let mut seen = vec![false; rows * cols * 2];
+    let idx = |i: usize, j: usize, ne: bool| ((i * cols + j) << 1) | usize::from(ne);
+    let mut stack = Vec::with_capacity(rows + cols);
+    seen[idx(0, 0, false)] = true;
+    stack.push((0_usize, 0_usize, false));
+    while let Some((i, j, ne)) = stack.pop() {
+        if i == a.len() && j == b.len() && ne {
+            return true;
+        }
+        let mut push = |ni: usize, nj: usize, nne: bool| {
+            let k = idx(ni, nj, nne);
+            if !seen[k] {
+                seen[k] = true;
+                stack.push((ni, nj, nne));
+            }
+        };
+        let a_star = i < a.len() && a[i] == '*';
+        let b_star = j < b.len() && b[j] == '*';
+        if a_star {
+            push(i + 1, j, ne);
+            if b_star {
+                push(i, j, true);
+            } else if j < b.len() {
+                push(i, j + 1, true);
+            }
+        }
+        if b_star {
+            push(i, j + 1, ne);
+            if !a_star && i < a.len() {
+                push(i + 1, j, true);
+            }
+        }
+        if !a_star
+            && !b_star
+            && i < a.len()
+            && j < b.len()
+            && (a[i] == '?' || b[j] == '?' || a[i] == b[j])
+        {
+            push(i + 1, j + 1, true);
+        }
+    }
+    false
+}
+
+/// Exact product-automaton intersection of two normalized segment-glob lists
+/// (`**` = 0+ segments, single-segment `*`/`?`), matching directory-prefix
+/// semantics (trailing `**` already appended by caller).
+fn path_patterns_overlap(a: &[&str], b: &[&str]) -> bool {
+    let rows = a.len() + 1;
+    let cols = b.len() + 1;
+    let mut seen = vec![false; rows * cols * 2];
+    let idx = |i: usize, j: usize, ne: bool| ((i * cols + j) << 1) | usize::from(ne);
+    let mut stack = Vec::with_capacity(rows + cols);
+    seen[idx(0, 0, false)] = true;
+    stack.push((0_usize, 0_usize, false));
+    while let Some((i, j, ne)) = stack.pop() {
+        if i == a.len() && j == b.len() && ne {
+            return true;
+        }
+        let mut push = |ni: usize, nj: usize, nne: bool| {
+            let k = idx(ni, nj, nne);
+            if !seen[k] {
+                seen[k] = true;
+                stack.push((ni, nj, nne));
+            }
+        };
+        let a_gs = i < a.len() && a[i] == "**";
+        let b_gs = j < b.len() && b[j] == "**";
+        if a_gs {
+            push(i + 1, j, ne);
+            if b_gs {
+                push(i, j, true);
+            } else if j < b.len() {
+                push(i, j + 1, true);
+            }
+        }
+        if b_gs {
+            push(i, j + 1, ne);
+            if !a_gs && i < a.len() {
+                push(i + 1, j, true);
+            }
+        }
+        if !a_gs && !b_gs && i < a.len() && j < b.len() && segment_patterns_overlap(a[i], b[j]) {
+            push(i + 1, j + 1, true);
+        }
+    }
+    false
+}
+
+fn scope_segments(body: &str) -> Vec<&str> {
+    if body.is_empty() || body == "." {
+        return vec!["**"];
+    }
+    let mut segs: Vec<&str> = body
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
+    if segs.is_empty() {
+        return vec!["**"];
+    }
+    if segs.last() != Some(&"**") {
+        segs.push("**");
+    }
+    segs
+}
+
+/// True when two scope globs/prefixes can match at least one common path under
+/// the hub's prefix + glob (`*`, `?`, `**`) rules. Relative globs are anchored
+/// against `project_root`.
+pub fn globs_overlap(glob_a: &str, glob_b: &str, project_root: Option<&Path>) -> bool {
+    let norm_a = normalize_path(glob_a, project_root);
+    let norm_b = normalize_path(glob_b, project_root);
+    let (pfx_a, body_a) = split_root_prefix(&norm_a);
+    let (pfx_b, body_b) = split_root_prefix(&norm_b);
+    if !prefixes_equal(pfx_a, pfx_b) {
+        return false;
+    }
+    let segs_a = scope_segments(body_a);
+    let segs_b = scope_segments(body_b);
+    path_patterns_overlap(&segs_a, &segs_b)
+}
+
+/// Pre-wave static write-set disjointness check (`validate_wave`).
+///
+/// Accepts either an explicit `agents: [{agent_id, scope[]}, ...]` candidate
+/// list (before wave dispatch) or omits `agents` to validate all active
+/// registered agents that declared a `scope`. Returns exact overlapping pairs
+/// whenever two agents' scope globs can match a common path.
+pub fn validate_wave(
+    state: &State,
+    args: &Value,
+    project_root: Option<&Path>,
+) -> Result<Value, String> {
+    const TOOL: &str = "validate_wave";
+    let entries: Vec<(String, Vec<String>)> = match args.get("agents") {
+        None | Some(Value::Null) => {
+            let mut active: Vec<(String, Vec<String>)> = state
+                .agents
+                .iter()
+                .filter(|agent| agent.status == "active")
+                .filter_map(|agent| {
+                    let scope = agent_scope(state, &agent.agent_id);
+                    (!scope.is_empty()).then(|| (agent.agent_id.clone(), scope))
+                })
+                .collect();
+            active.sort_by(|a, b| a.0.cmp(&b.0));
+            active
+        }
+        Some(Value::Array(items)) => {
+            let mut out: Vec<(String, Vec<String>)> = Vec::with_capacity(items.len());
+            for (index, item) in items.iter().enumerate() {
+                let at = format!("{TOOL}: agents[{index}]");
+                if !matches!(item, Value::Object(_)) {
+                    return Err(format!("{at} must be an object with agent_id and scope"));
+                }
+                let Some(agent_id) = item
+                    .get("agent_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                else {
+                    return Err(format!(
+                        "{at}.agent_id is required and must be a non-empty string"
+                    ));
+                };
+                if out.iter().any(|(seen, _)| seen == agent_id) {
+                    return Err(format!(
+                        "{at}.agent_id {agent_id:?} appears twice in agents; list each wave member once"
+                    ));
+                }
+                let Some(raw_scope) = item.get("scope").and_then(Value::as_array) else {
+                    return Err(format!(
+                        "{at}.scope is required and must be a list of path globs"
+                    ));
+                };
+                let mut globs = Vec::with_capacity(raw_scope.len());
+                for (g_idx, entry) in raw_scope.iter().enumerate() {
+                    let Some(text) = entry.as_str().filter(|s| !s.trim().is_empty()) else {
+                        return Err(format!(
+                            "{at}.scope[{g_idx}] must be a non-empty string path or glob"
+                        ));
+                    };
+                    if text
+                        .chars()
+                        .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+                    {
+                        return Err(format!(
+                            "{at}.scope[{g_idx}] contains a control character or line break"
+                        ));
+                    }
+                    globs.push(text.to_string());
+                }
+                out.push((agent_id.to_string(), globs));
+            }
+            out
+        }
+        Some(other) => {
+            return Err(format!(
+                "{TOOL}: agents must be a list of {{agent_id, scope}} objects (got {})",
+                other.py_type_name()
+            ));
+        }
+    };
+    let mut conflicts: Vec<Value> = Vec::new();
+    for i in 0..entries.len() {
+        let (agent_a, scopes_a) = &entries[i];
+        for (agent_b, scopes_b) in &entries[i + 1..] {
+            for glob_a in scopes_a {
+                for glob_b in scopes_b {
+                    if globs_overlap(glob_a, glob_b, project_root) {
+                        conflicts.push(json::obj(vec![
+                            ("agent_a", json::s(agent_a)),
+                            ("scope_a", json::s(glob_a)),
+                            ("agent_b", json::s(agent_b)),
+                            ("scope_b", json::s(glob_b)),
+                        ]));
+                    }
+                }
+            }
+        }
+    }
+    let disjoint = conflicts.is_empty();
+    Ok(json::obj(vec![
+        ("valid", json::b(disjoint)),
+        ("disjoint", json::b(disjoint)),
+        ("checked_agents", json::i(entries.len() as i64)),
+        ("conflicts", json::arr(conflicts)),
     ]))
 }
 
@@ -780,7 +1133,10 @@ pub fn release(
         }
         return json::obj(vec![
             ("released", json::b(false)),
-            ("reason", json::s(if any_rows { "not_owner" } else { "not_locked" })),
+            (
+                "reason",
+                json::s(if any_rows { "not_owner" } else { "not_locked" }),
+            ),
         ]);
     }
     let owned: Vec<i64> = own.iter().map(|(id, _)| *id).collect();
@@ -851,7 +1207,9 @@ pub fn refresh(
 fn expired_reply(verb: &str, path: &str, expired_at: f64, holder: Option<&str>, now: f64) -> Value {
     let ago = (now - expired_at).max(0.0).round() as i64;
     let next = match holder {
-        Some(other) => format!("{other} holds it now; ask them or wait_for_locks, then acquire_lock"),
+        Some(other) => {
+            format!("{other} holds it now; ask them or wait_for_locks, then acquire_lock")
+        }
         None => "call acquire_lock again if you still need it".to_string(),
     };
     let mut pairs = vec![
@@ -875,7 +1233,9 @@ fn live_holder(state: &State, path: &str, agent_id: &str, now: f64) -> Option<St
     state
         .locks
         .iter()
-        .find(|lock| lock.document_path == path && lock.locked_by != agent_id && lock_alive(lock, now))
+        .find(|lock| {
+            lock.document_path == path && lock.locked_by != agent_id && lock_alive(lock, now)
+        })
         .map(|lock| lock.locked_by.clone())
 }
 
@@ -979,7 +1339,10 @@ pub fn lapses(state: &State, agent_id: &str) -> Vec<Lapse> {
             open.clear();
             continue;
         }
-        let path = payload.get("document_path").and_then(Value::as_str).unwrap_or("");
+        let path = payload
+            .get("document_path")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let start = payload.get("region_start").and_then(Value::as_i64);
         let end = payload.get("region_end").and_then(Value::as_i64);
         open.retain(|lapse| !lapse.matches(path, start, end));
@@ -1012,7 +1375,10 @@ pub fn clear_lapse(
             ("region_start", json::opt_i(start)),
             ("region_end", json::opt_i(end)),
         ]),
-        None => json::obj(vec![("agent_id", json::s(agent_id)), ("bulk", json::b(true))]),
+        None => json::obj(vec![
+            ("agent_id", json::s(agent_id)),
+            ("bulk", json::b(true)),
+        ]),
     };
     state.record_event("lock.expired_cleared", payload);
 }
@@ -1024,7 +1390,11 @@ pub fn clear_lapse(
 pub fn renew(state: &mut State, agent_id: &str, now: f64, next_beat: f64) -> (i64, Vec<Value>) {
     let mut renewed = 0;
     let mut soon = Vec::new();
-    for lock in state.locks.iter_mut().filter(|lock| lock.locked_by == agent_id) {
+    for lock in state
+        .locks
+        .iter_mut()
+        .filter(|lock| lock.locked_by == agent_id)
+    {
         if !lock_alive(lock, now) {
             continue;
         }
@@ -1159,7 +1529,10 @@ pub fn release_agent(state: &mut State, agent_id: &str) -> Value {
     let mut pairs = vec![("released", json::i(live.len() as i64))];
     if !gone.is_empty() {
         clear_lapse(state, agent_id, None);
-        pairs.push(("expired", json::arr(gone.iter().map(Lapse::to_value).collect())));
+        pairs.push((
+            "expired",
+            json::arr(gone.iter().map(Lapse::to_value).collect()),
+        ));
     }
     json::obj(pairs)
 }
@@ -1198,8 +1571,14 @@ pub fn notify(
     let norm = normalize_path(document_path, project_root);
     let worktree = project_root.map(util::path_str);
     let result = record_notification(state, &norm, change_type, agent_id, worktree);
-    let created_at = result.get("created_at").and_then(Value::as_f64).unwrap_or(util::now());
-    let notification_id = result.get("notification_id").and_then(Value::as_i64).unwrap_or(0);
+    let created_at = result
+        .get("created_at")
+        .and_then(Value::as_f64)
+        .unwrap_or(util::now());
+    let notification_id = result
+        .get("notification_id")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     state.record_event(
         "notification.created",
         json::obj(vec![
@@ -1213,7 +1592,11 @@ pub fn notify(
     result
 }
 
-pub fn prune_notifications(state: &mut State, max_age: Option<f64>, max_entries: Option<i64>) -> i64 {
+pub fn prune_notifications(
+    state: &mut State,
+    max_age: Option<f64>,
+    max_entries: Option<i64>,
+) -> i64 {
     let now = util::now();
     let before = state.notifications.len() + state.hub_events.len();
     if let Some(age) = max_age {
@@ -1222,8 +1605,12 @@ pub fn prune_notifications(state: &mut State, max_age: Option<f64>, max_entries:
         state.hub_events.retain(|row| row.created_at >= cutoff);
     }
     if let Some(max_entries) = max_entries {
-        trim_oldest(&mut state.notifications, max_entries, |row| (row.created_at, row.id));
-        trim_oldest(&mut state.hub_events, max_entries, |row| (row.created_at, row.id));
+        trim_oldest(&mut state.notifications, max_entries, |row| {
+            (row.created_at, row.id)
+        });
+        trim_oldest(&mut state.hub_events, max_entries, |row| {
+            (row.created_at, row.id)
+        });
     }
     (before - state.notifications.len() - state.hub_events.len()) as i64
 }

@@ -66,7 +66,10 @@ pub fn local_stamp(epoch: f64) -> String {
             milliseconds: u16,
         }
         unsafe extern "system" {
-            fn FileTimeToSystemTime(file_time: *const FileTime, system_time: *mut SystemTimeParts) -> i32;
+            fn FileTimeToSystemTime(
+                file_time: *const FileTime,
+                system_time: *mut SystemTimeParts,
+            ) -> i32;
             fn SystemTimeToTzSpecificLocalTime(
                 zone: *const std::ffi::c_void,
                 universal: *const SystemTimeParts,
@@ -74,7 +77,9 @@ pub fn local_stamp(epoch: f64) -> String {
             ) -> i32;
         }
         const EPOCH_DIFFERENCE_SECS: i64 = 11_644_473_600;
-        let Some(ticks) = (secs.saturating_add(EPOCH_DIFFERENCE_SECS).max(0) as u64).checked_mul(10_000_000) else {
+        let Some(ticks) =
+            (secs.saturating_add(EPOCH_DIFFERENCE_SECS).max(0) as u64).checked_mul(10_000_000)
+        else {
             return utc_stamp(secs);
         };
         let file_time = FileTime {
@@ -175,10 +180,15 @@ pub fn detect_project_root(start: &Path) -> Option<PathBuf> {
 }
 
 pub fn normalize_path(path: &str, project_root: Option<&Path>) -> String {
-    let resolved = soft_resolve(Path::new(path));
-    if let Some(root) = project_root {
-        let root = soft_resolve(root);
-        if let Ok(rel) = resolved.strip_prefix(&root) {
+    let raw = Path::new(path);
+    let root_resolved = project_root.map(soft_resolve);
+    let candidate = match &root_resolved {
+        Some(root) if is_relative_to_root(raw) => root.join(raw),
+        _ => raw.to_path_buf(),
+    };
+    let resolved = soft_resolve(&candidate);
+    if let Some(root) = &root_resolved {
+        if let Ok(rel) = resolved.strip_prefix(root) {
             let text = rel.to_string_lossy().replace('\\', "/");
             if text.is_empty() {
                 return ".".into();
@@ -187,6 +197,17 @@ pub fn normalize_path(path: &str, project_root: Option<&Path>) -> String {
         }
     }
     resolved.to_string_lossy().replace('\\', "/")
+}
+
+/// True when `path` has neither a leading root (`/`, `\`) nor a drive/UNC
+/// prefix, so it should be anchored against `project_root` rather than process
+/// CWD.
+fn is_relative_to_root(path: &Path) -> bool {
+    use std::path::Component;
+    !matches!(
+        path.components().next(),
+        Some(Component::Prefix(_)) | Some(Component::RootDir)
+    )
 }
 
 /// `pathlib.Path(path).resolve()` (non-strict `os.path.realpath`).
@@ -219,7 +240,10 @@ fn realpath(path: &Path) -> PathBuf {
         match component {
             Component::CurDir => {}
             Component::ParentDir => {
-                if !matches!(head.components().next_back(), Some(Component::RootDir) | Some(Component::Prefix(_)) | None) {
+                if !matches!(
+                    head.components().next_back(),
+                    Some(Component::RootDir) | Some(Component::Prefix(_)) | None
+                ) {
                     head.pop();
                 }
             }
@@ -277,7 +301,11 @@ fn realpath(path: &Path) -> PathBuf {
         let cut = path.rfind('/').map(|i| i + 1).unwrap_or(0);
         let (head, tail) = path.split_at(cut);
         let trimmed = head.trim_end_matches('/');
-        let head = if !head.is_empty() && trimmed.is_empty() { head.to_string() } else { trimmed.to_string() };
+        let head = if !head.is_empty() && trimmed.is_empty() {
+            head.to_string()
+        } else {
+            trimmed.to_string()
+        };
         (head, tail.to_string())
     }
     fn walk(
@@ -411,7 +439,8 @@ impl FileLock {
         // Poll a non-blocking lock instead of blocking in the kernel, so a
         // process that never lets go cannot hang this one: after
         // `lock_wait_s()` the call fails with `TimedOut`.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs_f64(lock_wait_s());
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs_f64(lock_wait_s());
         let mut pause = std::time::Duration::from_micros(200);
         loop {
             match try_lock_exclusive(&file) {
@@ -421,7 +450,10 @@ impl FileLock {
             }
             let now = std::time::Instant::now();
             if now >= deadline {
-                return Err(Error::new(std::io::ErrorKind::TimedOut, "store lock wait timed out"));
+                return Err(Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "store lock wait timed out",
+                ));
             }
             std::thread::sleep(pause.min(deadline - now));
             pause = (pause * 2).min(std::time::Duration::from_millis(20));

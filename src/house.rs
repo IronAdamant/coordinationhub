@@ -78,7 +78,11 @@ pub fn prune(state: &mut State, now: f64) -> usize {
 /// `needed_events`).
 pub fn prune_before(state: &mut State, cutoff: f64) -> usize {
     let before = state.hub_events.len() + state.notifications.len() + state.claim_events.len();
-    if state.hub_events.iter().any(|event| event.created_at < cutoff) {
+    if state
+        .hub_events
+        .iter()
+        .any(|event| event.created_at < cutoff)
+    {
         let needed = needed_events(state);
         state
             .hub_events
@@ -103,7 +107,11 @@ pub fn prune_before(state: &mut State, cutoff: f64) -> usize {
 ///
 /// So neither answer changes for an agent that still exists.
 fn needed_events(state: &State) -> HashSet<i64> {
-    let agents: HashSet<&str> = state.agents.iter().map(|agent| agent.agent_id.as_str()).collect();
+    let agents: HashSet<&str> = state
+        .agents
+        .iter()
+        .map(|agent| agent.agent_id.as_str())
+        .collect();
     let mut needed = HashSet::new();
     let mut lifecycle_seen: HashSet<String> = HashSet::new();
     for event in state.hub_events.iter().rev() {
@@ -127,7 +135,11 @@ fn needed_events(state: &State) -> HashSet<i64> {
         let topic = event.topic.as_str();
         if !matches!(
             topic,
-            "lock.expired" | "lock.acquired" | "lock.released" | "lock.expired_cleared" | "agent.deregistered"
+            "lock.expired"
+                | "lock.acquired"
+                | "lock.released"
+                | "lock.expired_cleared"
+                | "agent.deregistered"
         ) {
             continue;
         }
@@ -139,13 +151,21 @@ fn needed_events(state: &State) -> HashSet<i64> {
             open.remove(&agent);
             continue;
         }
-        let path = payload.get("document_path").and_then(Value::as_str).unwrap_or("");
+        let path = payload
+            .get("document_path")
+            .and_then(Value::as_str)
+            .unwrap_or("");
         let start = payload.get("region_start").and_then(Value::as_i64);
         let end = payload.get("region_end").and_then(Value::as_i64);
         let entry = open.entry(agent).or_default();
         entry.retain(|(held, from, to, _)| !(held == path && *from == start && *to == end));
         if topic == "lock.expired" {
             entry.push((path.to_string(), start, end, event.id));
+        }
+    }
+    for event in &state.hub_events {
+        if event.topic == "seam.defect" {
+            needed.insert(event.id);
         }
     }
     for (agent, lapses) in &open {

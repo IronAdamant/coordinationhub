@@ -21,29 +21,44 @@ use std::path::Path;
 
 /// The decision for `norm` (a path as `normalize_path` gives it):
 /// `{"allow": true}` or `{"allow": false, "reason", "superseded"?,
-/// "locked_by"?}`. A superseded plan area comes first; a live lock of
-/// another agent on the file denies too.
+/// "locked_by"?, "scope_violation"?}`. A superseded plan area comes first;
+/// a live lock of another agent or a declared agent scope violation denies
+/// too, even without prior `acquire_lock`.
 pub fn decide(state: &State, norm: &str, agent: &str, worktree: Option<&str>) -> Value {
     let area = act_seal::superseded_for(state, norm);
     let held = act_lock::write_blockers(state, norm, agent, worktree);
-    if area.is_none() && held.is_empty() {
+    let project_root = worktree.map(Path::new);
+    let scope = act_lock::scope_violation(state, norm, agent, project_root);
+    if area.is_none() && held.is_empty() && scope.is_none() {
         return json::obj(vec![("allow", json::b(true))]);
     }
-    let reason = match (area, held.first()) {
-        (Some(area), _) => format!("{norm}: {}", act_seal::paused_text(area)),
-        (None, Some(lock)) => format!(
+    let reason = match (area, held.first(), scope.as_ref()) {
+        (Some(area), _, _) => format!("{norm}: {}", act_seal::paused_text(area)),
+        (None, Some(lock), _) => format!(
             "{norm} is locked by {} until {}; do not edit it now: message the holder (send_message), wait (wait_for_locks), or work on another file",
             lock.locked_by,
             util::local_stamp(lock.locked_at + lock.lock_ttl)
         ),
-        (None, None) => String::new(),
+        (None, None, Some(hit)) => format!(
+            "{norm}: {}",
+            hit.get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("outside declared scope")
+        ),
+        (None, None, None) => String::new(),
     };
     let mut pairs = vec![("allow", json::b(false)), ("reason", json::s(reason))];
     if let Some(area) = area {
-        pairs.push(("superseded", json::s(area.seal_ref.trim_start_matches("plan:superseded/"))));
+        pairs.push((
+            "superseded",
+            json::s(area.seal_ref.trim_start_matches("plan:superseded/")),
+        ));
     }
     if let Some(lock) = held.first() {
         pairs.push(("locked_by", json::s(&lock.locked_by)));
+    }
+    if let Some(hit) = scope {
+        pairs.push(("scope_violation", hit));
     }
     json::obj(pairs)
 }
@@ -111,15 +126,25 @@ pub fn parse(args: &[String]) -> Result<Option<Args>, String> {
         }
         index += 1;
     }
-    out.path = path.filter(|p| !p.is_empty()).ok_or("PATH is required: the file the agent wants to write")?;
-    out.agent = agent.filter(|a| !a.is_empty()).ok_or("--agent-id is required: the agent that wants to write")?;
+    out.path = path
+        .filter(|p| !p.is_empty())
+        .ok_or("PATH is required: the file the agent wants to write")?;
+    out.agent = agent
+        .filter(|a| !a.is_empty())
+        .ok_or("--agent-id is required: the agent that wants to write")?;
     Ok(Some(out))
 }
 
 /// Entry from `cli::main` with the arguments after `gate`.
 pub fn main(args: &[String]) -> i32 {
     match parse(args) {
-        Ok(Some(args)) => run(args.storage.as_deref(), args.project.as_deref(), &args.path, &args.agent, args.json),
+        Ok(Some(args)) => run(
+            args.storage.as_deref(),
+            args.project.as_deref(),
+            &args.path,
+            &args.agent,
+            args.json,
+        ),
         Ok(None) => {
             println!("{USAGE}\n\n{HELP}");
             0
@@ -132,13 +157,17 @@ pub fn main(args: &[String]) -> i32 {
 }
 
 /// Runs `gate` and returns its exit code.
-pub fn run(storage_dir: Option<&Path>, project_root: Option<&Path>, path: &str, agent: &str, as_json: bool) -> i32 {
-    let detected = project_root.map(util::soft_resolve).or_else(|| {
-        util::detect_project_root(&std::env::current_dir().unwrap_or_else(|_| ".".into()))
-    });
+pub fn run(
+    storage_dir: Option<&Path>,
+    project_root: Option<&Path>,
+    path: &str,
+    agent: &str,
+    as_json: bool,
+) -> i32 {
+    let detected = detect_root(project_root);
     let norm = util::normalize_path(path, detected.as_deref());
     let worktree = detected.as_deref().map(util::path_str);
-    let value = match read_state(storage_dir, project_root) {
+    let value = match read_state_for(storage_dir, detected.as_deref()) {
         Ok(Some(state)) => decide(&state, &norm, agent, worktree.as_deref()),
         Ok(None) => json::obj(vec![("allow", json::b(true))]),
         Err(err) => {
@@ -152,7 +181,13 @@ pub fn run(storage_dir: Option<&Path>, project_root: Option<&Path>, path: &str, 
     } else if allow {
         println!("allow: {norm}");
     } else {
-        println!("{}", value.get("reason").and_then(Value::as_str).unwrap_or("denied"));
+        println!(
+            "{}",
+            value
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or("denied")
+        );
     }
     if allow {
         0
@@ -161,13 +196,28 @@ pub fn run(storage_dir: Option<&Path>, project_root: Option<&Path>, path: &str, 
     }
 }
 
+/// Resolves `--project-root` (or auto-detects `.git` from CWD) once.
+pub(crate) fn detect_root(project_root: Option<&Path>) -> Option<std::path::PathBuf> {
+    project_root.map(util::soft_resolve).or_else(|| {
+        util::detect_project_root(&std::env::current_dir().unwrap_or_else(|_| ".".into()))
+    })
+}
+
 /// The store's state as it is, read without writing anything, or None when
 /// there is no journal yet. `Err` is the line to print before exit 2.
-fn read_state(storage_dir: Option<&Path>, project_root: Option<&Path>) -> Result<Option<State>, String> {
-    let detected = project_root.map(util::soft_resolve).or_else(|| {
-        util::detect_project_root(&std::env::current_dir().unwrap_or_else(|_| ".".into()))
-    });
-    let storage = db::resolve_storage(storage_dir, detected.as_deref());
+pub(crate) fn read_state(
+    storage_dir: Option<&Path>,
+    project_root: Option<&Path>,
+) -> Result<Option<State>, String> {
+    let detected = detect_root(project_root);
+    read_state_for(storage_dir, detected.as_deref())
+}
+
+pub(crate) fn read_state_for(
+    storage_dir: Option<&Path>,
+    detected: Option<&Path>,
+) -> Result<Option<State>, String> {
+    let storage = db::resolve_storage(storage_dir, detected);
     if !storage.join("coordination.jsonl").exists() {
         return Ok(None);
     }
@@ -178,14 +228,31 @@ pub const PLAN_USAGE: &str = "usage: coordinationhub plan [--json] [--storage-di
 
 /// The readable form of a `plan_get` reply.
 pub fn plan_text(plan: &Value) -> String {
-    let line = |key: &str| plan.get(key).and_then(Value::as_str).unwrap_or("(not set)").to_string();
-    let mut out = format!("Objective: {}\nNext step: {}\n", line("objective"), line("next_step"));
-    let areas = plan.get("superseded").and_then(Value::as_array).unwrap_or(&[]);
+    let line = |key: &str| {
+        plan.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("(not set)")
+            .to_string()
+    };
+    let mut out = format!(
+        "Objective: {}\nNext step: {}\n",
+        line("objective"),
+        line("next_step")
+    );
+    let areas = plan
+        .get("superseded")
+        .and_then(Value::as_array)
+        .unwrap_or(&[]);
     if areas.is_empty() {
         out.push_str("Superseded: none\n");
     }
     for area in areas {
-        let text = |key: &str| area.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+        let text = |key: &str| {
+            area.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
         let paths: Vec<&str> = area
             .get("paths")
             .and_then(Value::as_array)
@@ -196,7 +263,11 @@ pub fn plan_text(plan: &Value) -> String {
         out.push_str(&format!(
             "Superseded {}: {}; replaced by {} ({})\n",
             text("slug"),
-            if paths.is_empty() { "no paths".to_string() } else { paths.join(", ") },
+            if paths.is_empty() {
+                "no paths".to_string()
+            } else {
+                paths.join(", ")
+            },
             text("replaced_by"),
             text("reason")
         ));
@@ -243,7 +314,9 @@ pub fn plan_main(args: &[String]) -> i32 {
             "--project-root" => project = value.map(Into::into),
             "--namespace" => {}
             other => {
-                eprintln!("{PLAN_USAGE}\ncoordinationhub plan: error: unexpected argument {other:?}");
+                eprintln!(
+                    "{PLAN_USAGE}\ncoordinationhub plan: error: unexpected argument {other:?}"
+                );
                 return 2;
             }
         }
@@ -275,7 +348,13 @@ pub fn seals_text(reply: &Value) -> String {
     let mut out = String::new();
     for row in rows {
         let text = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("");
-        out.push_str(&format!("{}  {}  {}  {}", text("ref"), text("state"), text("owner"), text("stamp")));
+        out.push_str(&format!(
+            "{}  {}  {}  {}",
+            text("ref"),
+            text("state"),
+            text("owner"),
+            text("stamp")
+        ));
         if let Some(by) = row.get("replaced_by").and_then(Value::as_str) {
             out.push_str(&format!("  -> {by}"));
         }
@@ -315,7 +394,9 @@ pub fn seals_parse(args: &[String]) -> Result<Option<SealsArgs>, String> {
                 return Ok(value);
             }
             index += 1;
-            args.get(index).cloned().ok_or_else(|| format!("{flag} needs a value"))
+            args.get(index)
+                .cloned()
+                .ok_or_else(|| format!("{flag} needs a value"))
         };
         let mut set = |key: &'static str, value: Value| {
             out.filters.retain(|(name, _)| *name != key);
@@ -329,7 +410,9 @@ pub fn seals_parse(args: &[String]) -> Result<Option<SealsArgs>, String> {
             "--state" => {
                 let state = value("--state")?;
                 if !matches!(state.as_str(), "open" | "done" | "superseded") {
-                    return Err(format!("--state must be one of open, done, superseded (got {state:?})"));
+                    return Err(format!(
+                        "--state must be one of open, done, superseded (got {state:?})"
+                    ));
                 }
                 set("state", json::s(state));
             }
@@ -337,7 +420,11 @@ pub fn seals_parse(args: &[String]) -> Result<Option<SealsArgs>, String> {
                 let text = value("--limit")?;
                 match text.parse::<i64>() {
                     Ok(limit) if limit >= 1 => set("limit", json::i(limit)),
-                    _ => return Err(format!("--limit must be a whole number, 1 or more (got {text:?})")),
+                    _ => {
+                        return Err(format!(
+                            "--limit must be a whole number, 1 or more (got {text:?})"
+                        ))
+                    }
                 }
             }
             "--storage-dir" => out.storage = Some(value("--storage-dir")?.into()),

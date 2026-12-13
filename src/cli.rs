@@ -33,6 +33,12 @@ pub fn main(argv: &[String]) -> i32 {
     if argv.first().map(String::as_str) == Some("seals") {
         return crate::gate::seals_main(&argv[1..]);
     }
+    if argv.first().map(String::as_str) == Some("validate-wave") {
+        return crate::wave_cli::validate_wave_main(&argv[1..]);
+    }
+    if argv.first().map(String::as_str) == Some("seam-defect") {
+        return crate::wave_cli::seam_defect_main(&argv[1..]);
+    }
     let parsed = match crate::argparse::parse(argv) {
         Ok(parsed) => parsed,
         Err(exit) => {
@@ -164,8 +170,14 @@ fn run_serve_mcp(flags: Flags) -> i32 {
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
     };
-    let storage = flags.storage.clone().or_else(|| from_env("COORDINATIONHUB_STORAGE_DIR"));
-    let project = flags.project.clone().or_else(|| from_env("COORDINATIONHUB_PROJECT_ROOT"));
+    let storage = flags
+        .storage
+        .clone()
+        .or_else(|| from_env("COORDINATIONHUB_STORAGE_DIR"));
+    let project = flags
+        .project
+        .clone()
+        .or_else(|| from_env("COORDINATIONHUB_PROJECT_ROOT"));
     // COORDINATIONHUB_TOOLS / COORDINATIONHUB_DISABLE: a bad name stops the
     // server with one line and exit code 2, so the client shows it failed.
     let switches = match crate::groups::EnvSwitches::from_env() {
@@ -291,9 +303,7 @@ fn run_tool_command(command: &str, flags: Flags) -> i32 {
         let _ = engine.store.begin();
         let pruned = crate::act_lock::prune_notifications(
             &mut engine.store.state,
-            payload
-                .get("prune_max_age_seconds")
-                .and_then(Value::as_f64),
+            payload.get("prune_max_age_seconds").and_then(Value::as_f64),
             payload.get("prune_max_entries").and_then(Value::as_i64),
         );
         let _ = engine.store.commit();
@@ -307,7 +317,10 @@ fn run_tool_command(command: &str, flags: Flags) -> i32 {
         return 0;
     }
     let wait_expired = command == "wait-for-notifications"
-        && payload.get("timeout_s").and_then(Value::as_f64).unwrap_or(30.0)
+        && payload
+            .get("timeout_s")
+            .and_then(Value::as_f64)
+            .unwrap_or(30.0)
             <= crate::engine::HYBRID_BUS_WAIT_S;
     let result = if wait_expired {
         // The command always waits. A timeout inside the event-bus window
@@ -350,7 +363,8 @@ fn run_tool_command(command: &str, flags: Flags) -> i32 {
                 println!("{}", json::dumps_pretty(&shown));
                 crate::cli_text::exit_code(command, &shown)
             } else {
-                let crashed = crate::cli_text::show(command, &shown, &flags.positionals, &flags.map);
+                let crashed =
+                    crate::cli_text::show(command, &shown, &flags.positionals, &flags.map);
                 if crashed != 0 {
                     crashed
                 } else {
@@ -361,7 +375,10 @@ fn run_tool_command(command: &str, flags: Flags) -> i32 {
         Err(err) => {
             // As in 0.8.0's cli.main: JSON callers get the error on stdout.
             if flags.json {
-                println!("{}", json::dumps_pretty(&json::obj(vec![("error", json::s(err))])));
+                println!(
+                    "{}",
+                    json::dumps_pretty(&json::obj(vec![("error", json::s(err))]))
+                );
             } else {
                 eprintln!("Error: {err}");
             }
@@ -386,11 +403,18 @@ fn dashboard_lists(engine: &mut Engine, flags: &Flags) -> Value {
     };
     let agents = list(
         "list_agents",
-        json::obj(vec![("active_only", json::b(true)), ("stale_timeout", json::f(stale))]),
+        json::obj(vec![
+            ("active_only", json::b(true)),
+            ("stale_timeout", json::f(stale)),
+        ]),
         "agents",
     );
     let locks = list("list_locks", json::obj(vec![]), "locks");
-    let tasks = list("query_tasks", json::obj(vec![("query_type", json::s("all"))]), "tasks");
+    let tasks = list(
+        "query_tasks",
+        json::obj(vec![("query_type", json::s("all"))]),
+        "tasks",
+    );
     json::obj(vec![("agents", agents), ("locks", locks), ("tasks", tasks)])
 }
 
@@ -454,7 +478,14 @@ fn command_args(command: &str, flags: &Flags) -> Result<Option<ToolCall>, String
             "acquire_lock",
             json::obj(vec![
                 ("document_path", lock_paths(pos)?),
-                ("agent_id", json::s(pos.last().filter(|_| pos.len() > 1).ok_or("agent_id required")?)),
+                (
+                    "agent_id",
+                    json::s(
+                        pos.last()
+                            .filter(|_| pos.len() > 1)
+                            .ok_or("agent_id required")?,
+                    ),
+                ),
                 ("best_effort", json::b(has(flags, "best_effort"))),
                 (
                     "lock_type",
@@ -509,7 +540,14 @@ fn command_args(command: &str, flags: &Flags) -> Result<Option<ToolCall>, String
             "release_lock",
             json::obj(vec![
                 ("document_path", lock_paths(pos)?),
-                ("agent_id", json::s(pos.last().filter(|_| pos.len() > 1).ok_or("agent_id required")?)),
+                (
+                    "agent_id",
+                    json::s(
+                        pos.last()
+                            .filter(|_| pos.len() > 1)
+                            .ok_or("agent_id required")?,
+                    ),
+                ),
                 (
                     "region_start",
                     json::opt_i(flag(flags, "region_start").and_then(|v| v.parse().ok())),
@@ -552,7 +590,10 @@ fn command_args(command: &str, flags: &Flags) -> Result<Option<ToolCall>, String
         "get-notifications" => (
             "get_notifications",
             json::obj(vec![
-                ("since", json::opt_f(flag(flags, "since").and_then(|v| v.parse().ok()))),
+                (
+                    "since",
+                    json::opt_f(flag(flags, "since").and_then(|v| v.parse().ok())),
+                ),
                 ("exclude_agent", json::opt_str(flag(flags, "exclude_agent"))),
                 (
                     "limit",
@@ -721,7 +762,10 @@ fn py_bool(value: bool) -> &'static str {
 }
 
 fn render_heartbeat(value: &Value) {
-    let updated = value.get("updated").and_then(Value::as_bool).unwrap_or(false);
+    let updated = value
+        .get("updated")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     println!("Heartbeat: updated: {}", py_bool(updated));
 }
 
@@ -779,14 +823,22 @@ fn run_init(flags: Flags) -> i32 {
     if root.is_some() || flags.storage.is_some() {
         println!("Storage directory: {}", storage.display());
     } else {
-        println!("Storage directory: {} (no git project detected)", storage.display());
+        println!(
+            "Storage directory: {} (no git project detected)",
+            storage.display()
+        );
     }
     if Engine::open(Some(&storage), root.as_deref(), &flags.namespace).is_err() {
-        eprintln!("Error: could not initialise storage at {}", storage.display());
+        eprintln!(
+            "Error: could not initialise storage at {}",
+            storage.display()
+        );
         return 1;
     }
     println!("Database initialized.");
-    let hooks = crate::util::home_dir().join(".coordinationhub").join("hooks.json");
+    let hooks = crate::util::home_dir()
+        .join(".coordinationhub")
+        .join("hooks.json");
     if let Some(parent) = hooks.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -801,7 +853,11 @@ fn run_init(flags: Flags) -> i32 {
         if old != config.as_bytes() {
             let backup = hooks.with_extension("json.bak");
             if let Err(err) = std::fs::write(&backup, &old) {
-                eprintln!("Error: could not back up {} to {}: {err}", hooks.display(), backup.display());
+                eprintln!(
+                    "Error: could not back up {} to {}: {err}",
+                    hooks.display(),
+                    backup.display()
+                );
                 return 1;
             }
             println!("Previous hooks file kept at {}", backup.display());
@@ -817,7 +873,10 @@ fn run_init(flags: Flags) -> i32 {
     let checks = doctor_checks(&storage);
     let all_ok = checks.iter().all(|(_, ok, _)| *ok);
     for (name, ok, message) in &checks {
-        println!("  [{}] {name}: {message}", if *ok { "OK  " } else { "FAIL" });
+        println!(
+            "  [{}] {name}: {message}",
+            if *ok { "OK  " } else { "FAIL" }
+        );
     }
     if has(&flags, "auto_dashboard") {
         println!("\nNote: --auto-dashboard is deprecated (Claude Code integration removed).");
@@ -831,7 +890,8 @@ fn run_init(flags: Flags) -> i32 {
             .join("coordinationhub-monitor");
         let target = dir.join("SKILL.md");
         let text = MONITOR_SKILL.replace("\r\n", "\n");
-        if let Err(err) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&target, text)) {
+        if let Err(err) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&target, text))
+        {
             eprintln!("Error: {err}");
             return 1;
         }
@@ -840,7 +900,9 @@ fn run_init(flags: Flags) -> i32 {
         println!("  Invoke by asking an LLM to 'watch the swarm' or 'monitor the agents'.");
         println!("  The skill instructs the LLM to poll http://127.0.0.1:9898/api/dashboard-data");
         println!("  every 30 s and surface boundary crossings, blocked tasks, and stale agents.");
-        println!("  Install path is vendor-neutral; copy into your IDE's skills directory if needed.");
+        println!(
+            "  Install path is vendor-neutral; copy into your IDE's skills directory if needed."
+        );
     }
     if all_ok {
         println!("\nSetup complete. CoordinationHub is ready.");
@@ -895,7 +957,10 @@ fn run_cancel_spawn(flags: Flags) -> i32 {
     } else {
         eprintln!(
             "Cancel failed: {}",
-            value.get("error").and_then(Value::as_str).unwrap_or("unknown")
+            value
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
         );
         return 1;
     }
@@ -911,7 +976,9 @@ fn run_watch(flags: Flags) -> i32 {
     // (https://no-color.org): piped output stays plain text.
     use std::io::IsTerminal;
     let clear = std::io::stdout().is_terminal()
-        && std::env::var_os("NO_COLOR").map(|v| v.is_empty()).unwrap_or(true);
+        && std::env::var_os("NO_COLOR")
+            .map(|v| v.is_empty())
+            .unwrap_or(true);
     loop {
         if clear {
             print!("\x1b[2J\x1b[H");
@@ -928,7 +995,9 @@ fn run_watch(flags: Flags) -> i32 {
                 return 1;
             }
         };
-        let status = engine.call("status", &json::obj(vec![])).unwrap_or(json::obj(vec![]));
+        let status = engine
+            .call("status", &json::obj(vec![]))
+            .unwrap_or(json::obj(vec![]));
         println!(
             "\n--- {} active agents | {} locks | {} conflicts | refreshing every {interval}s (Ctrl+C to stop) ---",
             status.get("active_agents").and_then(Value::as_i64).unwrap_or(0),
@@ -946,12 +1015,15 @@ fn run_auto_dashboard(flags: Flags) -> i32 {
     // this process by design, so there is nothing to wait for.
     use std::net::ToSocketAddrs;
     let host = flag(&flags, "host").unwrap_or("127.0.0.1");
-    let port: u16 = flag(&flags, "port").and_then(|v| v.parse().ok()).unwrap_or(9898);
+    let port: u16 = flag(&flags, "port")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(9898);
     let reachable = (host, port)
         .to_socket_addrs()
         .map(|addrs| {
             addrs.into_iter().any(|addr| {
-                std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300)).is_ok()
+                std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(300))
+                    .is_ok()
             })
         })
         .unwrap_or(false);
@@ -972,7 +1044,14 @@ fn run_auto_dashboard(flags: Flags) -> i32 {
     };
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("coordinationhub"));
     let mut command = std::process::Command::new(exe);
-    command.args(["serve-sse", "--no-browser", "--host", host, "--port", &port.to_string()]);
+    command.args([
+        "serve-sse",
+        "--no-browser",
+        "--host",
+        host,
+        "--port",
+        &port.to_string(),
+    ]);
     if let Some(dir) = &flags.storage {
         command.arg("--storage-dir").arg(dir);
     }
@@ -1010,7 +1089,11 @@ fn hook_config(command: &str) -> String {
         json::obj(vec![
             (
                 "SessionStart",
-                json::arr(vec![block("", 10, Some("Registering with CoordinationHub"))]),
+                json::arr(vec![block(
+                    "",
+                    10,
+                    Some("Registering with CoordinationHub"),
+                )]),
             ),
             (
                 "UserPromptSubmit",
@@ -1019,7 +1102,11 @@ fn hook_config(command: &str) -> String {
             (
                 "PreToolUse",
                 json::arr(vec![
-                    block("Write|Edit|MultiEdit|NotebookEdit", 5, Some("Acquiring file lock")),
+                    block(
+                        "Write|Edit|MultiEdit|NotebookEdit",
+                        5,
+                        Some("Acquiring file lock"),
+                    ),
                     block("Agent", 5, Some("Stashing sub-agent task")),
                 ]),
             ),
@@ -1043,10 +1130,7 @@ fn hook_config(command: &str) -> String {
                 "SubagentStart",
                 json::arr(vec![block("", 5, Some("Registering subagent"))]),
             ),
-            (
-                "SubagentStop",
-                json::arr(vec![block("", 5, None)]),
-            ),
+            ("SubagentStop", json::arr(vec![block("", 5, None)])),
             (
                 "SessionEnd",
                 json::arr(vec![block("", 10, Some("Releasing CoordinationHub locks"))]),
@@ -1082,7 +1166,11 @@ fn hooks_config_check() -> (bool, String) {
         let Some(Value::Object(hooks)) = settings.get("hooks") else {
             continue;
         };
-        if hooks.is_empty() || !required.iter().all(|name| hooks.iter().any(|(key, _)| key == name)) {
+        if hooks.is_empty()
+            || !required
+                .iter()
+                .all(|name| hooks.iter().any(|(key, _)| key == name))
+        {
             continue;
         }
         let mentions = hooks.iter().any(|(_, matchers)| {
@@ -1100,7 +1188,10 @@ fn hooks_config_check() -> (bool, String) {
             })
         });
         if mentions {
-            return (true, format!("hooks configured correctly at {}", path.display()));
+            return (
+                true,
+                format!("hooks configured correctly at {}", path.display()),
+            );
         }
     }
     (
@@ -1120,15 +1211,27 @@ fn doctor_checks(storage: &std::path::Path) -> Vec<(String, bool, String)> {
     checks.push(("hooks_config".into(), hooks_ok, hooks_msg));
     let journal = storage.join("coordination.jsonl");
     let (storage_ok, storage_msg) = if !storage.is_dir() {
-        (false, format!("storage directory not found: {}", storage.display()))
+        (
+            false,
+            format!("storage directory not found: {}", storage.display()),
+        )
     } else if !journal.is_file() {
-        (false, format!("journal not found: {} (run 'coordinationhub init')", journal.display()))
+        (
+            false,
+            format!(
+                "journal not found: {} (run 'coordinationhub init')",
+                journal.display()
+            ),
+        )
     } else {
         (true, format!("journal exists at {}", journal.display()))
     };
     checks.push(("storage_dir".into(), storage_ok, storage_msg));
     let schema = if !journal.is_file() {
-        (false, "journal not found (run a session first or use 'init')".to_string())
+        (
+            false,
+            "journal not found (run a session first or use 'init')".to_string(),
+        )
     } else {
         // The store's own reader, under the store's lock: doctor fails
         // only on what the hub itself refuses, and says what the next
@@ -1138,7 +1241,9 @@ fn doctor_checks(storage: &std::path::Path) -> Vec<(String, bool, String)> {
     };
     checks.push(("schema_version".into(), schema.0, schema.1));
     checks.push(("journal_tail".into(), true, crate::db::torn_report(storage)));
-    let binary_ok = std::env::current_exe().map(|path| path.is_file()).unwrap_or(true);
+    let binary_ok = std::env::current_exe()
+        .map(|path| path.is_file())
+        .unwrap_or(true);
     checks.push((
         "hook_command".into(),
         binary_ok,
@@ -1177,7 +1282,10 @@ fn run_doctor(flags: Flags) -> i32 {
         return if all_ok { 0 } else { 1 };
     }
     for (name, ok, message) in &checks {
-        println!("  [{}] {name}: {message}", if *ok { "OK  " } else { "FAIL" });
+        println!(
+            "  [{}] {name}: {message}",
+            if *ok { "OK  " } else { "FAIL" }
+        );
     }
     if all_ok {
         println!("\nAll checks passed.");
@@ -1211,7 +1319,8 @@ fn run_hook(flags: Flags) -> i32 {
         })
         .map(PathBuf::from)
         .or(flags.project.clone());
-    let mut engine = match Engine::open(flags.storage.as_deref(), cwd.as_deref(), &flags.namespace) {
+    let mut engine = match Engine::open(flags.storage.as_deref(), cwd.as_deref(), &flags.namespace)
+    {
         Ok(engine) => engine,
         Err(err) => {
             eprintln!("[CoordinationHub] hook error: {err}");

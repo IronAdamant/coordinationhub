@@ -14,7 +14,7 @@ pub fn load_schema() -> Schema {
     let tools_version = value
         .get("tools_version")
         .and_then(Value::as_str)
-        .unwrap_or("1.6.1")
+        .unwrap_or("1.7.0")
         .to_string();
     let mut tools = Vec::new();
     if let Some(Value::Object(pairs)) = value.get("tools") {
@@ -65,8 +65,12 @@ pub fn validate_tool(schema: &Schema, tool: &str, args: &Value) -> Result<(), St
 pub fn check_numbers(args: &Value) -> Result<(), String> {
     fn walk(value: &Value, path: &str) -> Result<(), String> {
         match value {
-            Value::Float(n) if !n.is_finite() || n.abs() > json::MAX_NUMBER => Err(out_of_range(path, &json::py_repr(value))),
-            Value::Int(n) if (*n as f64).abs() > json::MAX_NUMBER => Err(out_of_range(path, &n.to_string())),
+            Value::Float(n) if !n.is_finite() || n.abs() > json::MAX_NUMBER => {
+                Err(out_of_range(path, &json::py_repr(value)))
+            }
+            Value::Int(n) if (*n as f64).abs() > json::MAX_NUMBER => {
+                Err(out_of_range(path, &n.to_string()))
+            }
             Value::Array(items) => items
                 .iter()
                 .enumerate()
@@ -152,7 +156,10 @@ pub fn validate(value: &Value, schema: &Value, path: &str) -> Result<(), String>
                 Value::String(name) => format!("'{name}'"),
                 other => json::py_repr(other),
             };
-            return Err(format!("{} is not of type {expected}", json::py_repr(value)));
+            return Err(format!(
+                "{} is not of type {expected}",
+                json::py_repr(value)
+            ));
         }
     }
     if let Some(Value::Array(enum_vals)) = schema.get("enum") {
@@ -308,7 +315,8 @@ pub fn unknown_tool(schema: &Schema, name: &str) -> String {
         .filter_map(|tool| {
             let distance = edit_distance(&wanted, tool);
             let near = distance <= (wanted.len().max(tool.len()) / 3).max(2);
-            let part = wanted.len() >= 4 && (tool.contains(wanted.as_str()) || wanted.contains(tool));
+            let part =
+                wanted.len() >= 4 && (tool.contains(wanted.as_str()) || wanted.contains(tool));
             let word = wanted
                 .split('_')
                 .filter(|word| word.len() >= 4)
@@ -338,7 +346,9 @@ fn edit_distance(left: &str, right: &str) -> usize {
         row[0] = i + 1;
         for (j, b) in right.iter().enumerate() {
             let above = row[j + 1];
-            row[j + 1] = (above + 1).min(row[j] + 1).min(diagonal + usize::from(a != *b));
+            row[j + 1] = (above + 1)
+                .min(row[j] + 1)
+                .min(diagonal + usize::from(a != *b));
             diagonal = above;
         }
     }

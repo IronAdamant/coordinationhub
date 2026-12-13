@@ -13,7 +13,10 @@ fn reply(result: &Value) -> Value {
 }
 
 fn acquire(agent: &str, ttl: Value) -> (&'static str, Value) {
-    ("acquire_coordinator_lease", json::obj(vec![("agent_id", json::s(agent)), ("ttl", ttl)]))
+    (
+        "acquire_coordinator_lease",
+        json::obj(vec![("agent_id", json::s(agent)), ("ttl", ttl)]),
+    )
 }
 
 fn lease(action: &str, agent: Option<&str>) -> (&'static str, Value) {
@@ -36,22 +39,39 @@ fn holder(value: &Value) -> Option<String> {
 fn deregistering_the_holder_releases_the_lease() {
     let hub = Hub::new("leasedereg");
     let replies = hub.mcp(&[
-        ("register_agent", json::obj(vec![("agent_id", json::s("lease-probe"))])),
+        (
+            "register_agent",
+            json::obj(vec![("agent_id", json::s("lease-probe"))]),
+        ),
         acquire("lease-probe", json::i(300)),
         lease("get", None),
-        ("deregister_agent", json::obj(vec![("agent_id", json::s("lease-probe"))])),
+        (
+            "deregister_agent",
+            json::obj(vec![("agent_id", json::s("lease-probe"))]),
+        ),
         lease("get", None),
         acquire("next", json::i(30)),
-        ("deregister_agent", json::obj(vec![("agent_id", json::s("bystander"))])),
+        (
+            "deregister_agent",
+            json::obj(vec![("agent_id", json::s("bystander"))]),
+        ),
         lease("get", None),
     ]);
     assert_eq!(holder(&reply(&replies[2])).as_deref(), Some("lease-probe"));
     let gone = reply(&replies[3]);
-    assert_eq!(gone.get("lease_released"), Some(&json::b(true)), "{}", tool_text(&replies[3]).0);
+    assert_eq!(
+        gone.get("lease_released"),
+        Some(&json::b(true)),
+        "{}",
+        tool_text(&replies[3]).0
+    );
     assert_eq!(reply(&replies[4]).get("leader"), Some(&Value::Null));
     assert_eq!(reply(&replies[5]).get("acquired"), Some(&json::b(true)));
     // Another agent leaving does not touch the lease.
-    assert_eq!(reply(&replies[6]).get("lease_released"), Some(&json::b(false)));
+    assert_eq!(
+        reply(&replies[6]).get("lease_released"),
+        Some(&json::b(false))
+    );
     assert_eq!(holder(&reply(&replies[7])).as_deref(), Some("next"));
 }
 
@@ -71,7 +91,10 @@ fn an_expired_lease_reads_as_no_leader() {
 
     // The CLI views of the leader agree.
     let get = hub.run(&["get-leader"]);
-    assert_eq!((get.code, get.stdout.as_str()), (0, "No active coordinator leader\n"));
+    assert_eq!(
+        (get.code, get.stdout.as_str()),
+        (0, "No active coordinator leader\n")
+    );
     let status = hub.run(&["leader-status"]);
     assert_eq!(status.stdout, "No active leader\n");
     let dashboard = hub.run(&["ha-dashboard"]);
@@ -82,8 +105,12 @@ fn an_expired_lease_reads_as_no_leader() {
     let refresh = hub.run(&["refresh-coordinator-lease", "lead"]);
     assert_eq!(refresh.code, 4);
     assert!(
-        refresh.stderr.starts_with("Refresh failed: Lease expired at ")
-            && refresh.stderr.contains("call acquire_coordinator_lease to take it again"),
+        refresh
+            .stderr
+            .starts_with("Refresh failed: Lease expired at ")
+            && refresh
+                .stderr
+                .contains("call acquire_coordinator_lease to take it again"),
         "{}",
         refresh.stderr
     );
@@ -109,7 +136,14 @@ fn claim_takes_an_expired_lease() {
     assert_eq!(reply(&first[0]).get("acquired"), Some(&json::b(true)));
     std::thread::sleep(Duration::from_millis(400));
     let replies = hub.mcp(&[
-        ("manage_leases", json::obj(vec![("action", json::s("claim")), ("agent_id", json::s("heir")), ("ttl", json::i(30))])),
+        (
+            "manage_leases",
+            json::obj(vec![
+                ("action", json::s("claim")),
+                ("agent_id", json::s("heir")),
+                ("ttl", json::i(30)),
+            ]),
+        ),
         lease("get", None),
     ]);
     assert_eq!(reply(&replies[0]).get("claimed"), Some(&json::b(true)));

@@ -17,7 +17,11 @@
 
 use std::path::Path;
 
-const DOCS: &[&str] = &["AGENTS.md", "CLAUDE.md", "COMPLETE_PROJECT_DOCUMENTATION.md"];
+const DOCS: &[&str] = &[
+    "AGENTS.md",
+    "CLAUDE.md",
+    "COMPLETE_PROJECT_DOCUMENTATION.md",
+];
 
 const EXTENSIONS: &[&str] = &[
     "rs", "md", "toml", "lock", "json", "yaml", "yml", "sh", "html", "js", "txt", "png",
@@ -78,11 +82,17 @@ fn is_path(span: &str) -> bool {
         || span.starts_with('-')
         || NOT_PATHS.contains(&span)
         || span.starts_with("target/")
-        || !span.chars().all(|c| c.is_ascii_alphanumeric() || "_./*-".contains(c))
+        || !span
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_./*-".contains(c))
     {
         return false;
     }
-    let extension = span.rsplit('/').next().and_then(|name| name.rsplit_once('.')).map(|(_, ext)| ext);
+    let extension = span
+        .rsplit('/')
+        .next()
+        .and_then(|name| name.rsplit_once('.'))
+        .map(|(_, ext)| ext);
     span.contains('/') || extension.is_some_and(|ext| EXTENSIONS.contains(&ext))
 }
 
@@ -94,7 +104,8 @@ fn glob_match(pattern: &str, name: &str) -> bool {
             name.len() >= head.len() + tail.len()
                 && name.starts_with(head)
                 && (0..=name.len() - head.len()).any(|at| {
-                    name.is_char_boundary(head.len() + at) && glob_match(tail, &name[head.len() + at..])
+                    name.is_char_boundary(head.len() + at)
+                        && glob_match(tail, &name[head.len() + at..])
                 })
         }
     }
@@ -111,7 +122,9 @@ fn exists(root: &Path, path: &str) -> bool {
         let mut next = Vec::new();
         for dir in &found {
             if part.contains('*') {
-                let Ok(entries) = std::fs::read_dir(dir) else { continue };
+                let Ok(entries) = std::fs::read_dir(dir) else {
+                    continue;
+                };
                 for entry in entries.flatten() {
                     if glob_match(part, &entry.file_name().to_string_lossy()) {
                         next.push(entry.path());
@@ -148,7 +161,10 @@ fn the_agent_guides_name_only_paths_in_the_tree() {
     for doc in DOCS {
         let text = std::fs::read_to_string(root.join(doc)).unwrap();
         let gone = missing(root, &text);
-        assert!(gone.is_empty(), "{doc} names paths that are not in the tree: {gone:?}; fix the path or remove it");
+        assert!(
+            gone.is_empty(),
+            "{doc} names paths that are not in the tree: {gone:?}; fix the path or remove it"
+        );
     }
 }
 
@@ -160,7 +176,10 @@ fn agents_md_stays_short() {
         .unwrap()
         .replace("\r\n", "\n")
         .len();
-    assert!(size < 12 * 1024, "AGENTS.md is {size} bytes; keep it under 12 KB and point to the longer documents");
+    assert!(
+        size < 12 * 1024,
+        "AGENTS.md is {size} bytes; keep it under 12 KB and point to the longer documents"
+    );
 }
 
 #[test]
@@ -177,7 +196,13 @@ Not paths: `cargo test --release`, `json::parse`, `tools/list`, `coordination.js
 ";
     assert_eq!(
         missing(root, text),
-        ["coordinationhub/db.py", "src/nope_*.rs", "no_such_guide.md", "Cargo.toml/", "docs/gone/index.md"]
+        [
+            "coordinationhub/db.py",
+            "src/nope_*.rs",
+            "no_such_guide.md",
+            "Cargo.toml/",
+            "docs/gone/index.md"
+        ]
     );
 }
 
