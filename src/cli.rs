@@ -1324,6 +1324,9 @@ fn run_hook(flags: Flags) -> i32 {
         Ok(engine) => engine,
         Err(err) => {
             eprintln!("[CoordinationHub] hook error: {err}");
+            if let Some(reply) = crate::hooks::fail_open_reply(&event) {
+                println!("{}", json::dumps(&reply));
+            }
             return 0;
         }
     };

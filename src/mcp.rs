@@ -10,40 +10,47 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// The project's AGENTS.md, watched by size and modification time so an
-/// agent can change the `agent-tools` block mid-session.
+/// The project's AGENTS.md (or GEMINI.md fallback), watched by size and
+/// modification time so an agent can change the `agent-tools` block mid-session.
 struct AgentsFile {
+    root: PathBuf,
     path: PathBuf,
     stamp: Option<(std::time::SystemTime, u64)>,
 }
 
+fn config_path(root: &Path) -> PathBuf {
+    let a = root.join("AGENTS.md");
+    if a.is_file() {
+        a
+    } else {
+        let g = root.join("GEMINI.md");
+        if g.is_file() { g } else { a }
+    }
+}
+
 impl AgentsFile {
     fn new(root: &Path) -> AgentsFile {
-        let a = root.join("AGENTS.md");
-        let path = if a.is_file() {
-            a
-        } else {
-            let g = root.join("GEMINI.md");
-            if g.is_file() {
-                g
-            } else {
-                a
-            }
-        };
+        let path = config_path(root);
         let stamp = stamp(&path);
-        AgentsFile { path, stamp }
+        AgentsFile {
+            root: root.to_path_buf(),
+            path,
+            stamp,
+        }
     }
 
     fn text(&self) -> Option<String> {
         std::fs::read_to_string(&self.path).ok()
     }
 
-    /// True when the file appeared, vanished, or changed size or time.
+    /// True when the active file appeared, switched, vanished, or changed size or time.
     fn changed(&mut self) -> bool {
-        let now = stamp(&self.path);
-        if now == self.stamp {
+        let next = config_path(&self.root);
+        let now = stamp(&next);
+        if next == self.path && now == self.stamp {
             return false;
         }
+        self.path = next;
         self.stamp = now;
         true
     }
@@ -652,4 +659,44 @@ pub fn schemas_for_http(engine: &Engine) -> Value {
         ("tools", json::arr(tools)),
         ("tools_version", json::s(&engine.schema.tools_version)),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agents_file_falls_back_to_gemini_md_and_tracks_switches() {
+        let dir = std::env::temp_dir().join(format!("chub-gemini-md-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut agents = AgentsFile::new(&dir);
+        assert!(agents.text().is_none());
+
+        std::fs::write(
+            dir.join("GEMINI.md"),
+            "```agent-tools\ncoordinationhub: tools core\n```\n",
+        )
+        .unwrap();
+        assert!(agents.changed(), "mid-session GEMINI.md should trigger change");
+        assert!(agents
+            .text()
+            .is_some_and(|t| t.contains("coordinationhub: tools core")));
+
+        std::fs::write(
+            dir.join("AGENTS.md"),
+            "```agent-tools\ncoordinationhub: disable spawn\n```\n",
+        )
+        .unwrap();
+        assert!(
+            agents.changed(),
+            "AGENTS.md should take precedence over GEMINI.md"
+        );
+        assert!(agents
+            .text()
+            .is_some_and(|t| t.contains("coordinationhub: disable spawn")));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
