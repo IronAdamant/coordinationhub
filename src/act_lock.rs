@@ -750,7 +750,13 @@ fn scope_entry_covers(scope_entry: &str, norm: &str, project_root: Option<&Path>
         return crate::act_seal::glob_covers(trimmed_s, body_n);
     }
     let trimmed_n = body_n.trim_end_matches('/');
-    trimmed_n == trimmed_s || trimmed_n.starts_with(&format!("{trimmed_s}/"))
+    if cfg!(any(windows, target_os = "macos")) {
+        let lower_n = trimmed_n.to_lowercase();
+        let lower_s = trimmed_s.to_lowercase();
+        lower_n == lower_s || lower_n.starts_with(&format!("{lower_s}/"))
+    } else {
+        trimmed_n == trimmed_s || trimmed_n.starts_with(&format!("{trimmed_s}/"))
+    }
 }
 
 /// Exact product-automaton intersection of two single-segment glob patterns
@@ -796,7 +802,13 @@ fn segment_patterns_overlap(a_str: &str, b_str: &str) -> bool {
             && !b_star
             && i < a.len()
             && j < b.len()
-            && (a[i] == '?' || b[j] == '?' || a[i] == b[j])
+            && (a[i] == '?'
+                || b[j] == '?'
+                || if cfg!(any(windows, target_os = "macos")) {
+                    a[i].to_lowercase().eq(b[j].to_lowercase())
+                } else {
+                    a[i] == b[j]
+                })
         {
             push(i + 1, j + 1, true);
         }

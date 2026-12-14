@@ -945,12 +945,20 @@ pub fn plan_supersede(state: &mut State, args: &Value) -> Result<Value, String> 
 // Globs and the gate
 // ------------------------------------------------------------------
 
+fn chars_eq(a: char, b: char) -> bool {
+    if cfg!(any(windows, target_os = "macos")) {
+        a.to_lowercase().eq(b.to_lowercase())
+    } else {
+        a == b
+    }
+}
+
 /// `*` and `?` within one path segment.
 fn segment_match(pattern: &[char], text: &[char]) -> bool {
     let (mut p, mut t) = (0, 0);
     let mut star: Option<(usize, usize)> = None;
     while t < text.len() {
-        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == text[t]) {
+        if p < pattern.len() && (pattern[p] == '?' || chars_eq(pattern[p], text[t])) {
             p += 1;
             t += 1;
         } else if p < pattern.len() && pattern[p] == '*' {

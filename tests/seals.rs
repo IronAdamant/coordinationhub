@@ -1442,3 +1442,66 @@ fn seal_items_tolerate_unknown_keys_without_granting_anything() {
         "{journal}"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gate_denies_macos_apfs_case_variants_under_superseded_area() {
+    let hub = common::Hub::new("macos-apfs-gate");
+    let proj = hub.project.clone();
+    std::fs::create_dir_all(proj.join("src")).unwrap();
+    std::fs::write(proj.join("src/secret.rs"), "fn secret() {}\n").unwrap();
+    let canon = proj.canonicalize().unwrap();
+    let upper_proj = canon.to_string_lossy().to_uppercase();
+
+    let replies = hub.mcp(&[
+        (
+            "register_agent",
+            obj(vec![
+                ("agent_id", json::s("main")),
+                ("role", json::s("coordinator")),
+            ]),
+        ),
+        (
+            "plan_supersede",
+            obj(vec![
+                ("agent_id", json::s("main")),
+                ("slug", json::s("old-src")),
+                ("paths", json::arr(vec![json::s("src/*")])),
+                ("replaced_by", json::s("file:v2/secret.rs")),
+                ("reason", json::s("moved")),
+            ]),
+        ),
+    ]);
+    assert!(!common::tool_text(&replies[1]).1, "{:?}", replies[1]);
+
+    let root = canon.to_string_lossy().into_owned();
+    let cases = [
+        "src/secret.rs".to_string(),
+        "SRC/SECRET.RS".to_string(),
+        "SRC/new_file.rs".to_string(),
+        format!("{root}/SRC/SECRET.RS"),
+        format!("{upper_proj}/src/secret.rs"),
+        proj.join("src/secret.rs").to_string_lossy().into_owned(),
+    ];
+    for target in &cases {
+        let out = hub.run(&[
+            "gate",
+            target,
+            "--agent-id",
+            "main",
+            "--json",
+            "--project-root",
+            &root,
+        ]);
+        assert_eq!(
+            out.code, 1,
+            "gate must deny macOS APFS variant {target:?}: stdout={} stderr={}",
+            out.stdout, out.stderr
+        );
+        assert!(
+            out.stdout.contains(r#""allow":false"#) && out.stdout.contains("old-src"),
+            "unexpected gate json for {target:?}: {}",
+            out.stdout
+        );
+    }
+}

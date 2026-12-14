@@ -385,7 +385,33 @@ fn realpath(path: &Path) -> PathBuf {
             .unwrap_or_else(|_| "/".into());
         join(&cwd, &resolved)
     };
-    PathBuf::from(posix_normpath(&absolute))
+    let norm = PathBuf::from(posix_normpath(&absolute));
+    #[cfg(target_os = "macos")]
+    {
+        // On macOS APFS (case-insensitive by default), canonicalize the longest
+        // existing ancestor so paths resolve to true on-disk casing (matching
+        // Windows `realpath` behavior) in addition to following symlinks.
+        let mut head = norm.clone();
+        let mut tail: Vec<std::ffi::OsString> = Vec::new();
+        loop {
+            if let Ok(found) = std::fs::canonicalize(&head) {
+                let mut out = found;
+                for name in tail.iter().rev() {
+                    out.push(name);
+                }
+                return out;
+            }
+            match (head.parent(), head.file_name()) {
+                (Some(parent), Some(name)) => {
+                    tail.push(name.to_os_string());
+                    head = parent.to_path_buf();
+                }
+                _ => return norm,
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    norm
 }
 
 /// `posixpath.normpath`.
