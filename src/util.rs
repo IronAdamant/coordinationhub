@@ -209,10 +209,9 @@ pub fn plain_path(path: &str) -> String {
         return path.to_string();
     }
     let unified = path.replace('/', "\\");
-    let body = if unified.len() >= 8
-        && (unified[..8].eq_ignore_ascii_case(r"\\?\unc\")
-            || unified[..8].eq_ignore_ascii_case(r"\\.\unc\"))
-    {
+    let body = if unified.as_bytes().get(..8).is_some_and(|prefix| {
+        prefix.eq_ignore_ascii_case(br"\\?\unc\") || prefix.eq_ignore_ascii_case(br"\\.\unc\")
+    }) {
         format!(r"\\{}", &unified[8..])
     } else if let Some(rest) = unified
         .strip_prefix(r"\\?\")

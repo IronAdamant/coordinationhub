@@ -297,12 +297,17 @@ fn next_child_id(engine: &Engine, parent: &str, kind: &str) -> String {
 /// it, or a new `{parent}.{kind}.{n}` registered under the session agent
 /// in the same journal transaction, so two subagents starting at once get
 /// two IDs. Returns the ID and whether it was registered just now.
-fn child_for_raw(engine: &mut Engine, session: &str, raw: &str, kind: &str) -> (String, bool) {
+fn child_for_raw(
+    engine: &mut Engine,
+    session: &str,
+    raw: &str,
+    kind: &str,
+) -> Result<(String, bool), String> {
     let _ = engine.store.begin();
     let known = mapped(engine, raw);
     engine.store.end();
     if let Some(found) = known {
-        return (found, false);
+        return Ok((found, false));
     }
     let parent = session_agent(session);
     ensure(engine, &parent, None, None);
@@ -311,7 +316,7 @@ fn child_for_raw(engine: &mut Engine, session: &str, raw: &str, kind: &str) -> (
     // have registered this subagent meanwhile.
     if let Some(found) = mapped(engine, raw) {
         engine.store.end();
-        return (found, false);
+        return Ok((found, false));
     }
     let child = next_child_id(engine, &parent, kind);
     let root = engine.project_root.clone();
@@ -321,9 +326,10 @@ fn child_for_raw(engine: &mut Engine, session: &str, raw: &str, kind: &str) -> (
         .unwrap_or_default();
     let url = std::env::var("COORDINATIONHUB_COORDINATION_URL")
         .unwrap_or_else(|_| "http://localhost:9877".into());
-    if act_identity::check_parent_lineage(&engine.store.state, &child, Some(&parent)).is_err() {
+    if let Err(err) = act_identity::check_parent_lineage(&engine.store.state, &child, Some(&parent))
+    {
         engine.store.end();
-        return (child, false);
+        return Err(err);
     }
     let _ = act_identity::register(
         &mut engine.store.state,
@@ -337,7 +343,7 @@ fn child_for_raw(engine: &mut Engine, session: &str, raw: &str, kind: &str) -> (
     );
     let _ = engine.store.commit();
     engine.store.end();
-    (child, true)
+    Ok((child, true))
 }
 
 fn ensure(engine: &mut Engine, agent_id: &str, parent: Option<&str>, raw: Option<&str>) {
@@ -393,10 +399,10 @@ fn ensure_with(
 /// event (it carries the subagent's raw ID) that subagent's child agent,
 /// registered now if its SubagentStart was missed. A raw ID is never used
 /// as an agent ID, so a subagent never shows up as a root agent.
-fn resolve(engine: &mut Engine, event: &Value, session: &str) -> String {
+fn resolve(engine: &mut Engine, event: &Value, session: &str) -> Result<String, String> {
     match raw_id(event) {
-        Some(raw) => child_for_raw(engine, session, raw, &subagent_type(event)).0,
-        None => session_agent_with(vendor(event), session),
+        Some(raw) => child_for_raw(engine, session, raw, &subagent_type(event)).map(|(id, _)| id),
+        None => Ok(session_agent_with(vendor(event), session)),
     }
 }
 
@@ -433,7 +439,26 @@ fn on_pre_write(engine: &mut Engine, event: &Value, session: &str) -> Option<Val
             None
         };
     };
-    let agent = resolve(engine, event, session);
+    let agent = match resolve(engine, event, session) {
+        Ok(agent) => agent,
+        Err(err) => {
+            let reason = format!("[CoordinationHub] {path} was not locked: {err}");
+            if agy {
+                return Some(json::obj(vec![
+                    ("decision", json::s("deny")),
+                    ("reason", json::s(reason)),
+                ]));
+            }
+            return Some(json::obj(vec![(
+                "hookSpecificOutput",
+                json::obj(vec![
+                    ("hookEventName", json::s("PreToolUse")),
+                    ("permissionDecision", json::s("deny")),
+                    ("permissionDecisionReason", json::s(reason)),
+                ]),
+            )]));
+        }
+    };
     ensure_with(engine, &agent, None, raw_id(event), prefix);
     let _ = engine.call(
         "admin_locks",
@@ -540,7 +565,9 @@ fn on_post_write(engine: &mut Engine, event: &Value, session: &str) {
     let Some(path) = written_path(event) else {
         return;
     };
-    let agent = resolve(engine, event, session);
+    let Ok(agent) = resolve(engine, event, session) else {
+        return;
+    };
     let _ = engine.call(
         "notify_change",
         &json::obj(vec![
@@ -640,7 +667,9 @@ fn on_subagent_start(engine: &mut Engine, event: &Value, session: &str) {
     });
     let child = match raw_id(event) {
         Some(raw) => {
-            let (child, fresh) = child_for_raw(engine, session, raw, &kind);
+            let Ok((child, fresh)) = child_for_raw(engine, session, raw, &kind) else {
+                return;
+            };
             if !fresh {
                 // Seen before (a background agent fires SubagentStart twice).
                 let _ = engine.call("heartbeat", &json::obj(vec![("agent_id", json::s(&child))]));
@@ -700,7 +729,9 @@ fn on_subagent_stop(engine: &mut Engine, event: &Value, session: &str) {
 }
 
 fn on_index(engine: &mut Engine, event: &Value, session: &str) {
-    let agent = resolve(engine, event, session);
+    let Ok(agent) = resolve(engine, event, session) else {
+        return;
+    };
     let input = tool_args(event);
     let mut paths = Vec::new();
     if let Some(path) = input
@@ -730,7 +761,9 @@ fn on_index(engine: &mut Engine, event: &Value, session: &str) {
 }
 
 fn on_claim(engine: &mut Engine, event: &Value, session: &str) {
-    let agent = resolve(engine, event, session);
+    let Ok(agent) = resolve(engine, event, session) else {
+        return;
+    };
     ensure_with(engine, &agent, None, raw_id(event), vendor(event));
     let input = tool_args(event);
     let step = input

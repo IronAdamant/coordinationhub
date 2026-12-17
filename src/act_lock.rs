@@ -832,21 +832,21 @@ fn segment_patterns_overlap(a_str: &str, b_str: &str) -> bool {
     if !a_has_wild {
         return segment_matches_literal(&b, &a);
     }
-    // Leading literal mismatch (before the first `*` or `?` on either side).
+    // Leading 1-to-1 mismatch (before the first `*` on either side; `?` matches any single char).
     for (&x, &y) in a.iter().zip(b.iter()) {
-        if x == '*' || y == '*' || x == '?' || y == '?' {
+        if x == '*' || y == '*' {
             break;
         }
-        if !seg_chars_eq(x, y) {
+        if x != '?' && y != '?' && !seg_chars_eq(x, y) {
             return false;
         }
     }
-    // Trailing literal mismatch (after the last `*` or `?` on either side).
+    // Trailing 1-to-1 mismatch (after the last `*` on either side; `?` matches any single char).
     for (&x, &y) in a.iter().rev().zip(b.iter().rev()) {
-        if x == '*' || y == '*' || x == '?' || y == '?' {
+        if x == '*' || y == '*' {
             break;
         }
-        if !seg_chars_eq(x, y) {
+        if x != '?' && y != '?' && !seg_chars_eq(x, y) {
             return false;
         }
     }

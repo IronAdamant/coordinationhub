@@ -148,9 +148,10 @@ pub fn check_parent_lineage(
     Ok(())
 }
 
-/// Maximum distance from `root_id` to any active descendant currently linked
-/// beneath it. Used to prevent re-parenting an existing coordinator from
-/// pushing its live children past `MAX_COORDINATOR_DEPTH`.
+/// Maximum distance from `root_id` to any active or reaped (revivable)
+/// descendant currently linked beneath it. Used to prevent re-parenting an
+/// existing coordinator from pushing its live or revivable children past
+/// `MAX_COORDINATOR_DEPTH`.
 fn active_subtree_height(state: &State, root_id: &str) -> usize {
     let mut seen: HashSet<&str> = HashSet::from([root_id]);
     let mut frontier: Vec<&str> = vec![root_id];
@@ -158,7 +159,10 @@ fn active_subtree_height(state: &State, root_id: &str) -> usize {
     while !frontier.is_empty() && height <= MAX_COORDINATOR_DEPTH + 4 {
         let mut next: Vec<&str> = Vec::new();
         for agent in &state.agents {
-            if agent.status != "active" {
+            let live_or_revivable = agent.status == "active"
+                || (agent.status == "stopped"
+                    && last_lifecycle(state, &agent.agent_id) == Some("agent.reaped"));
+            if !live_or_revivable {
                 continue;
             }
             let Some(parent) = agent.parent_id.as_deref() else {
@@ -250,6 +254,10 @@ pub fn register(
     }
     if let Some(parent) = parent_id {
         record_descendants(state, agent_id, parent, now);
+        // Propagate new ancestor depths to any existing descendants of
+        // `agent_id` so re-parenting `d0 -> r0` also updates `d1`'s recorded
+        // depth (preventing a later deregister of `d0` from letting `d1` spawn).
+        propagate_descendants(state, agent_id, now);
         if !state
             .lineage
             .iter()
@@ -314,6 +322,29 @@ fn record_descendants(state: &mut State, agent_id: &str, parent_id: &str, now: f
                 stack.push((next, depth + 1));
             }
         }
+    }
+}
+
+/// Record updated ancestor depths for every existing descendant of `root_id`.
+fn propagate_descendants(state: &mut State, root_id: &str, now: f64) {
+    let mut seen: HashSet<String> = HashSet::from([root_id.to_string()]);
+    let mut frontier: Vec<String> = vec![root_id.to_string()];
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    while !frontier.is_empty() && pairs.len() <= MAX_AGENTS as usize {
+        let mut next: Vec<String> = Vec::new();
+        for agent in &state.agents {
+            let Some(parent) = agent.parent_id.as_deref() else {
+                continue;
+            };
+            if frontier.iter().any(|f| f == parent) && seen.insert(agent.agent_id.clone()) {
+                pairs.push((agent.agent_id.clone(), parent.to_string()));
+                next.push(agent.agent_id.clone());
+            }
+        }
+        frontier = next;
+    }
+    for (child, parent) in pairs {
+        record_descendants(state, &child, &parent, now);
     }
 }
 
@@ -532,8 +563,18 @@ pub fn heartbeat(state: &mut State, agent_id: &str) -> Value {
     match status.as_deref() {
         Some("active") => beat(state, agent_id, now, false),
         // The reaper marked this agent stopped after a quiet spell (a long
-        // build, say); a heartbeat shows it is alive, so it is active again.
+        // build, say); a heartbeat shows it is alive, so it is active again,
+        // unless reviving it would exceed `max_coordinator_depth`.
         Some("stopped") if last_lifecycle(state, agent_id) == Some("agent.reaped") => {
+            let parent = state.agent(agent_id).and_then(|a| a.parent_id.clone());
+            if let Err(err) = check_parent_lineage(state, agent_id, parent.as_deref()) {
+                return json::obj(vec![
+                    ("updated", json::b(false)),
+                    ("agent_id", json::s(agent_id)),
+                    ("reason", json::s("max_coordinator_depth")),
+                    ("error", json::s(err)),
+                ]);
+            }
             if let Some(agent) = state.agent_mut(agent_id) {
                 agent.status = "active".into();
             }
@@ -699,6 +740,10 @@ pub fn touch(state: &mut State, agent_id: &str) -> bool {
             true
         }
         Some("stopped") if last_lifecycle(state, agent_id) == Some("agent.reaped") => {
+            let parent = state.agent(agent_id).and_then(|a| a.parent_id.clone());
+            if check_parent_lineage(state, agent_id, parent.as_deref()).is_err() {
+                return false;
+            }
             if let Some(agent) = state.agent_mut(agent_id) {
                 agent.status = "active".into();
                 agent.last_heartbeat = now;

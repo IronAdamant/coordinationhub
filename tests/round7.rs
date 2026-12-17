@@ -31,7 +31,7 @@ fn call(engine: &mut Engine, tool: &str, args: Value) -> Value {
     engine.call(tool, &args).unwrap()
 }
 
-fn ready_json_with_env(hub: &Hub, env: &[(&str, &str)]) -> Value {
+fn ready_json_status(hub: &Hub, env: &[(&str, &str)], want_code: i32) -> Value {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_coordinationhub"));
     cmd.args(["ready", "--json", "--storage-dir"])
         .arg(&hub.store)
@@ -48,11 +48,15 @@ fn ready_json_with_env(hub: &Hub, env: &[(&str, &str)]) -> Value {
     let out = cmd.output().unwrap();
     assert_eq!(
         out.status.code(),
-        Some(0),
+        Some(want_code),
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
     json::parse(&String::from_utf8_lossy(&out.stdout)).unwrap()
+}
+
+fn ready_json_with_env(hub: &Hub, env: &[(&str, &str)]) -> Value {
+    ready_json_status(hub, env, 0)
 }
 
 // ---------------------------------------------------------------------------
@@ -162,19 +166,7 @@ fn ready_json_reports_all_groups_on_by_default_and_invalid_env_error() {
         .unwrap()
         .is_empty());
 
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_coordinationhub"));
-    cmd.args(["ready", "--json", "--storage-dir"])
-        .arg(&hub.store)
-        .arg("--project-root")
-        .arg(&hub.project)
-        .current_dir(&hub.project)
-        .env_remove("COORDINATIONHUB_DISABLE")
-        .env_remove("COORDINATIONHUB_PROJECT_ROOT")
-        .env("COORDINATIONHUB_HOUSEKEEPING", "0")
-        .env("COORDINATIONHUB_TOOLS", "not_a_group");
-    let out = cmd.output().unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    let bad = json::parse(&String::from_utf8_lossy(&out.stdout)).unwrap();
+    let bad = ready_json_status(&hub, &[("COORDINATIONHUB_TOOLS", "not_a_group")], 1);
     assert_eq!(bad.get("ready"), Some(&Value::Bool(false)));
     assert_eq!(bad.get("state").and_then(Value::as_str), Some("error"));
     let bad_tools = bad.get("tools").unwrap();

@@ -321,3 +321,121 @@ fn ready_json_reports_double_disable_and_gemini_md_filename() {
         "expected both GEMINI.md and COORDINATIONHUB_DISABLE hints: {enable}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Pass 2 adversarial review regression tests
+// ---------------------------------------------------------------------------
+
+// P2-1: Non-ASCII UTF-8 paths never panic in plain_path / gate / acquire_lock,
+// and lowercase \\?\unc\ normalizes to \\server\share on Windows.
+#[test]
+fn non_ascii_paths_never_panic_and_windows_lowercase_unc_normalizes() {
+    let hub = Hub::new("p2-utf8");
+    let mut engine = open(&hub);
+    reg(&mut engine, "w1", None);
+    let locked = call(
+        &mut engine,
+        "acquire_lock",
+        obj(vec![
+            ("document_path", json::s("src/日本語.rs")),
+            ("agent_id", json::s("w1")),
+        ]),
+    );
+    assert_eq!(locked.get("acquired"), Some(&Value::Bool(true)));
+    let gate = hub.run(&["gate", "src/日本語.rs", "--agent-id", "w2", "--json"]);
+    assert_eq!(
+        gate.code, 1,
+        "stdout={} stderr={}",
+        gate.stdout, gate.stderr
+    );
+
+    #[cfg(windows)]
+    {
+        let p = coordinationhub::util::plain_path(r"\\?\unc\srv\share\a.rs");
+        assert_eq!(p, r"\\srv\share\a.rs");
+    }
+}
+
+// P2-2: Leading/trailing `?` does not cause false positives or CPU blowup in validate_wave.
+#[test]
+fn validate_wave_question_mark_affixes_are_exact_and_fast() {
+    let hub = Hub::new("p2-qmark");
+    let mut engine = open(&hub);
+    let make = |tag: &str| -> Value {
+        let base = format!("?{}", "a*".repeat(180));
+        json::arr(
+            (0..50)
+                .map(|i| json::s(format!("{base}{tag}{i}?")))
+                .collect(),
+        )
+    };
+    let start = std::time::Instant::now();
+    let reply = call(
+        &mut engine,
+        "validate_wave",
+        obj(vec![(
+            "agents",
+            json::arr(vec![
+                obj(vec![("agent_id", json::s("a")), ("scope", make("x"))]),
+                obj(vec![("agent_id", json::s("b")), ("scope", make("y"))]),
+            ]),
+        )]),
+    );
+    assert_eq!(reply.get("valid"), Some(&Value::Bool(true)), "{reply:?}");
+    assert!(start.elapsed().as_secs() < 2, "took {:?}", start.elapsed());
+}
+
+// P2-3: Reparenting propagates recorded_depth to descendants and blocks reaped depth-3 revival.
+#[test]
+fn depth_cap_propagates_on_reparent_and_blocks_reaped_revival() {
+    let hub = Hub::new("p2-depth-reparent");
+    let mut engine = open(&hub);
+    reg(&mut engine, "r0", None);
+    reg(&mut engine, "d0", None);
+    reg(&mut engine, "d1", Some("d0"));
+
+    // Reparent d0 under r0: d1 is now at depth 2 (r0 -> d0 -> d1).
+    reg(&mut engine, "d0", Some("r0"));
+    // Deregister d0: d1's propagated recorded_depth (2) still prevents spawning d2.
+    call(
+        &mut engine,
+        "deregister_agent",
+        obj(vec![("agent_id", json::s("d0"))]),
+    );
+    let err = engine
+        .call(
+            "register_agent",
+            &obj(vec![
+                ("agent_id", json::s("d2")),
+                ("parent_id", json::s("d1")),
+            ]),
+        )
+        .unwrap_err();
+    assert!(err.contains("max_coordinator_depth"), "{err}");
+
+    // Reaped d2 under d0->d1->d2 blocks reparenting d0 under r0.
+    let hub2 = Hub::new("p2-depth-reap");
+    let mut e2 = open(&hub2);
+    reg(&mut e2, "r0", None);
+    reg(&mut e2, "d0", None);
+    reg(&mut e2, "d1", Some("d0"));
+    reg(&mut e2, "d2", Some("d1"));
+    e2.store.begin().unwrap();
+    e2.store.state.agent_mut("d2").unwrap().status = "stopped".into();
+    e2.store
+        .state
+        .record_event("agent.reaped", obj(vec![("agent_id", json::s("d2"))]));
+    e2.store.commit().unwrap();
+    e2.store.end();
+
+    let err = e2
+        .call(
+            "register_agent",
+            &obj(vec![
+                ("agent_id", json::s("d0")),
+                ("parent_id", json::s("r0")),
+            ]),
+        )
+        .unwrap_err();
+    assert!(err.contains("max_coordinator_depth"), "{err}");
+}
