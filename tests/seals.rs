@@ -6,7 +6,7 @@ mod common;
 
 use common::Hub;
 use coordinationhub::json::{self, Value};
-use coordinationhub::sigillum_core::{hash, Scheme};
+use coordinationhub::velum::stamp::{hash, Scheme};
 use coordinationhub::{hooks, Engine};
 use std::path::PathBuf;
 

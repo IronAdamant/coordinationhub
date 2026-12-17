@@ -14,7 +14,7 @@ CoordinationHub is the **live multi-agent coordination, lock, seal-registry, and
 
 - **Std only (zero third-party crates):** `[dependencies]` and `[dev-dependencies]` in `Cargo.toml` stay empty, no build script, and `Cargo.lock` holds strictly 1 package (`coordinationhub`). OS calls use hand-declared FFI in `src/util.rs` and `src/rand.rs`. Enforced by `examples/check_zero_deps.rs`.
 - **Rust 1.83 pinned:** `rust-toolchain.toml` pins 1.83.0 and `Cargo.toml` sets `rust-version = "1.83"`. Do not raise either.
-- **Frozen `src/sigillum_core.rs`:** Verbatim copy from a Sigillum release; never edit it (`tests/sigillum_copy.rs` verifies its stamp against `tests/sigillum/`).
+- **Frozen `src/velum/`:** Verbatim subset (`src/velum/crypto.rs`, `src/velum/stamp.rs`) copied from Velum's core; never edit the copied files (`tests/velum_copy.rs` verifies pinned SHA-256 hashes and runs the stamp conformance vectors in `tests/sigillum/vectors.json`).
 - **Read-side non-creation (#153):** Read-only CLI commands (`gate`, `plan`, `seals`, `validate-wave`, `ready`, `doctor`) must never create `.coordinationhub/`, take write locks, or register agents on an untouched repo.
 - **Recorded behaviour & goldens:** `tests/argparse_goldens.rs` and `src/cli_catalog.rs` lock CLI help, flags, and error shapes from 0.8.0. Additive subcommands (`hook`, `ready`, `gate`, `plan`, `seals`, `validate-wave`, `seam-defect`) dispatch before the argparse port so top-level help and goldens stay intact.
 - **Strict vs stored JSON:** Parse incoming requests with `json::parse` (strict RFC 8259, depth 128, finite numbers, no duplicate keys, 1,000,000 byte frame limit). Always read journal and stored text with `parse_journal` or `parse_stored` in `src/json.rs`. MCP replies use compact JSON (`json::dumps_tight`).
@@ -42,9 +42,9 @@ CoordinationHub is the **live multi-agent coordination, lock, seal-registry, and
 - `src/act_lock.rs`: Whole-file and line-range locks, batch locks (`best_effort`), scope matching, `validate_wave`, conflicts, change notifications.
 - `src/act_board.rs`: Tasks, subtasks, atomic claims, dependencies, messages, broadcasts, handoffs, hand-backs, work intents, coordinator lease, spawns.
 - `src/act_view.rs`: Status, coordination spec, project scan, agent trees, assessment, `who`, dashboard rows.
-- `src/act_seal.rs`, `src/gate.rs`, `src/wave_cli.rs`, `src/sigillum_core.rs`: Seals, plan state, `seam_defect`, read-only `gate`, `plan`, `seals`, `validate-wave`, `seam-defect`, and frozen Sigillum core.
+- `src/act_seal.rs`, `src/gate.rs`, `src/wave_cli.rs`, `src/velum/`: Seals, plan state, `seam_defect`, read-only `gate`, `plan`, `seals`, `validate-wave`, `seam-defect`, and frozen Velum core subset (`src/velum/crypto.rs`, `src/velum/stamp.rs`).
 - `assets/tools.json`, `assets/dashboard.html`, `assets/monitor_skill.md`: 63 tool schemas (plus engine-added `who` = 64 tools), dashboard HTML, monitor skill.
-- `examples/` & `tests/` & `npm/` & `server.json`: CI checks (`examples/check_zero_deps.rs`, `examples/check_no_todos.rs`, `examples/check_no_legacy.rs`, `examples/bench.rs`), integration suites (`tests/section2.rs`, `tests/doc_paths.rs`, `tests/tool_groups.rs`, `tests/sigillum_copy.rs`, `tests/surface.rs`), npm packages (`npm/pack-check.sh`), MCP Registry entry.
+- `examples/` & `tests/` & `npm/` & `server.json`: CI checks (`examples/check_zero_deps.rs`, `examples/check_no_todos.rs`, `examples/check_no_legacy.rs`, `examples/bench.rs`), integration suites (`tests/section2.rs`, `tests/doc_paths.rs`, `tests/tool_groups.rs`, `tests/velum_copy.rs`, `tests/surface.rs`), npm packages (`npm/pack-check.sh`), MCP Registry entry.
 
 ## How State Is Stored
 

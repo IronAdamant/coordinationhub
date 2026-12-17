@@ -9,14 +9,14 @@
 //! `coordinationhub gate` answers the same question without changing
 //! anything.
 //!
-//! Stamps come from the embedded Sigillum core (`crate::sigillum_core`).
+//! Stamps come from the embedded Velum core subset (`crate::velum::stamp`).
 //! The hub reads only `file:` refs itself; every other stamp is supplied by
 //! the tool that owns the content.
 
 use crate::db::{Seal, State};
 use crate::json::{self, Value};
-use crate::sigillum_core::{hash, verify, Scheme, Stamp};
 use crate::util;
+use crate::velum::stamp::{hash, verify, Scheme, Stamp};
 use std::path::{Path, PathBuf};
 
 /// Most items one `seal_put` or `seal_check` call takes.

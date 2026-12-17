@@ -1,24 +1,49 @@
-//! The embedded Sigillum core (`src/sigillum_core.rs`) is a released copy,
-//! unedited, and meets Sigillum's conformance vectors. See Sigillum's
-//! docs/EMBEDDING.md; `tests/sigillum/` holds the two files copied from the
-//! same release.
+//! The embedded Velum core subset (`src/velum/crypto.rs` and `src/velum/stamp.rs`)
+//! is an unedited verbatim copy pinned by SHA-256 and meets the stamp conformance vectors.
+
+use std::fs;
+use std::path::Path;
 
 use coordinationhub::json::{self, Value};
-use coordinationhub::sigillum_core::sha256::{digest, hex};
-use coordinationhub::sigillum_core::{canonicalise, hash, verify, CanonError, Scheme, Stamp};
+use coordinationhub::velum::crypto::sha256_hex;
+use coordinationhub::velum::stamp::{canonicalise, hash, verify, CanonError, Scheme, Stamp};
+
+const EXPECTED_FILES: &[(&str, &str)] = &[
+    (
+        "crypto.rs",
+        "2a776531d786a0f01cc657cc6020f3a1a9c5aa1c97a8e419c0086e1bf50cebfd",
+    ),
+    (
+        "stamp.rs",
+        "ba9ebcf492419381b73f6507bf029915f8c47984eaaf0e8bc5d28bfcd9b5ec65",
+    ),
+];
+
+fn normalize_crlf(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' && i + 1 < bytes.len() && bytes[i + 1] == b'\n' {
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
 
 #[test]
-fn copy_is_a_released_sigillum_core() {
-    let core = include_str!("../src/sigillum_core.rs");
-    let stamp = hash(core.as_bytes(), Scheme::C1).unwrap().to_string();
-    let listed = include_str!("sigillum/core-stamps.txt")
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .any(|l| l.split_whitespace().nth(1) == Some(stamp.as_str()));
-    assert!(
-        listed,
-        "src/sigillum_core.rs is not a released copy: {stamp}"
-    );
+fn velum_subset_matches_pinned_hashes() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/velum");
+    for &(name, expected) in EXPECTED_FILES {
+        let raw = fs::read(dir.join(name)).unwrap_or_else(|e| panic!("read {name}: {e}"));
+        let actual = sha256_hex(&normalize_crlf(&raw));
+        assert_eq!(
+            actual, expected,
+            "src/velum/{name} drifted from pinned Velum core release"
+        );
+    }
 }
 
 fn unhex(text: &str) -> Vec<u8> {
@@ -71,11 +96,11 @@ fn conformance_vectors() {
 #[test]
 fn plain_sha256_matches_nist() {
     assert_eq!(
-        hex(&digest(b"abc")),
+        sha256_hex(b"abc"),
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
     assert_eq!(
-        hex(&digest(b"")),
+        sha256_hex(b""),
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     );
 }

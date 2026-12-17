@@ -1015,10 +1015,9 @@ fn hex_token(chars: &[char], index: usize) -> Option<(usize, &'static str)> {
     Some((end, "[REDACTED_HEX]"))
 }
 
-/// SHA-256 of `text` as lowercase hex, from the embedded Sigillum core.
+/// SHA-256 of `text` as lowercase hex, from the embedded Velum core.
 fn sha256_hex(text: &str) -> String {
-    use crate::sigillum_core::sha256;
-    sha256::hex(&sha256::digest(text.as_bytes()))
+    crate::velum::crypto::sha256_hex(text.as_bytes())
 }
 
 #[cfg(test)]

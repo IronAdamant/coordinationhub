@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `prune_notifications` preserves `seam.defect` events so pruning cannot reset a seam's reopen cap. `seam_defect` now errors without recording or spending a reopen when no root coordinator is registered to receive the signal.
 - `register_agent` preserves an agent's existing `parent_id` when re-registered without `parent_id`, preventing a depth-2 agent from resetting its lineage depth by deregistering and re-registering.
 - `coordinationhub gate` scope refusals now state the agent's declared scope and what to do next (work inside that scope or ask for it to be widened via `update_agent_status`) instead of repeating the path with "attempted to lock".
+- Embedded core: replaced `src/sigillum_core.rs` with the verbatim Velum core subset `src/velum/crypto.rs` and `src/velum/stamp.rs` (pinned in `tests/velum_copy.rs`, verified by `velum embed-check`).
 
 ## [1.7.0] - 2026-12-13
 

@@ -35,7 +35,9 @@ Live coordination for coding agents: identity, file locks, tasks, messages, hand
 | `src/act_seal.rs` | Seals, plan state, path globs, superseded-area gate, `seam_defect` alerts |
 | `src/gate.rs` | `coordinationhub gate`, `plan` and `seals`, read-only |
 | `src/wave_cli.rs` | `coordinationhub validate-wave` and `seam-defect` CLI subcommands |
-| `src/sigillum_core.rs` | Sigillum's core, copied verbatim (SHA-256, `sha256-c1`, stamps) |
+| `src/velum/mod.rs` | Subset module wrapper for the embedded Velum core (`crypto`, `stamp`) |
+| `src/velum/crypto.rs` | Velum's SHA-256 module, copied verbatim |
+| `src/velum/stamp.rs` | Velum's canonical stamp (`sha256-c1`, `sha256`) module, copied verbatim |
 | `src/util.rs` | Clock, paths, limits, file lock |
 | `assets/tools.json` | The 63 tool schemas (the 64th tool, `who`, is added by the engine) |
 | `assets/dashboard.html` | Dashboard page |

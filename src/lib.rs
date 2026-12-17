@@ -22,9 +22,9 @@ pub mod mcp;
 pub mod names;
 pub mod rand;
 pub mod ready;
-pub mod sigillum_core;
 pub mod util;
 pub mod validate;
+pub mod velum;
 pub mod waits;
 pub mod wave_cli;
 
