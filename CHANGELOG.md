@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.8.0] - 2026-12-18
 
 ### Added
 - `coordinationhub ready --json` now includes `tools` (`exposed`, `groups_on`, `groups_off` with one-line `enable` hints, `tools_off` for single tools hidden inside an enabled group, and `warnings` or `error` when relevant) and `commands` (the CLI commands that never depend on MCP tool groups), so callers can inspect the active surface directly instead of guessing from a version number.
