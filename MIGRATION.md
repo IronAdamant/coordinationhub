@@ -114,9 +114,20 @@ Each item has a test in `tests/seals.rs`.
 ### Changed in 1.7.0 for agents: gate scope, depth cap, `validate_wave`, `seam_defect`
 
 - **`coordinationhub gate` enforces declared `scope`** (prefixes and `*`/`?`/`**` globs) even without prior `acquire_lock`, returning `scope_violation` and exit `1`.
-- **Relative lock and scope paths anchor against `--project-root`** instead of process CWD.
+- **Relative lock and scope paths anchor against `--project-root`** instead of process CWD; macOS canonicalizes APFS casing and scopes/globs match case-insensitively on Windows and macOS.
 - **`register_agent` caps lineage depth at `max_coordinator_depth = 2`** (`D0 -> D1 -> D2 -> STOP`) and refuses self-parenting, cycles, and unregistered/dangling parent chains.
 - **`validate_wave` (group `locks`, `readOnlyHint: true`) and `seam_defect` (group `seals`)** bring the MCP surface to 64 tools (19 pure readers); additive CLI commands `validate-wave` and `seam-defect` dispatch before argparse so top-level help and goldens are unchanged.
+- **Antigravity (AGY) hooks and `GEMINI.md` fallback.** `coordinationhub hook` accepts AGY payloads (`hookEventName`, `conversationId`, `toolCall`, `workspacePaths`) under the `agy` prefix; MCP tool-group config reads `AGENTS.md` first and falls back to `GEMINI.md` when absent.
+
+### Unreleased changes for agents
+
+Each item has a test in `tests/round7.rs`.
+
+- **`ready --json` lists exposed tools and commands.** Adds `tools` (`exposed`, `groups_on`, `groups_off`, `tools_off`) and `commands` so callers can tell which groups are enabled without guessing from a version number.
+- **`validate_wave` treats unscoped agents as overlapping and rejects empty waves.** An agent with no scope overlaps every other agent (`unscoped`, `scope: "**"`); zero agents or a missing store return `valid: false` with `why_empty` (CLI exit `1`). Checks run outside the store lock and cap input at 100 agents / 1,000 globs.
+- **Lock keys fold case on Windows and macOS for files not yet created**, and on Windows trailing dots and `\\?\` paths map to the same lock.
+- **Hardened caps.** `prune_notifications` preserves `seam.defect` events; `seam_defect` errors without spending a reopen when no root coordinator is registered; re-registering without `parent_id` keeps the existing parent so depth cannot be reset.
+- **Actionable gate scope refusals.** `coordinationhub gate` names the declared scope and suggests working inside it or widening it via `update_agent_status`.
 
 ### Changed in 1.3.0 for agents
 

@@ -1821,13 +1821,13 @@
       }
     },
     "validate_wave": {
-      "description": "Check pairwise-disjoint scope globs across a candidate wave before dispatch (or active scoped agents when agents is omitted). Reports exact overlapping agent/glob pairs on conflict. Changes nothing.",
+      "description": "Check that a wave's scope globs are pairwise disjoint before dispatch (or every active agent when agents is omitted). Reports exact overlapping agent/glob pairs. An agent with no scope may write anywhere, so it overlaps every other agent. With no agent to check, valid is false and why_empty says why. At most 100 agents and 1000 globs per call. Changes nothing.",
       "parameters": {
         "type": "object",
         "properties": {
           "agents": {
             "type": "array",
-            "description": "Candidate wave members to check; omit to check active agents with declared scope",
+            "description": "Candidate wave members to check; omit to check every active registered agent",
             "items": {
               "type": "object",
               "properties": {
@@ -1841,7 +1841,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "description": "Project-relative path prefixes or globs assigned to this agent"
+                  "description": "Project-relative path prefixes or globs assigned to this agent; [] means no scope (may write anywhere)"
                 }
               },
               "required": [

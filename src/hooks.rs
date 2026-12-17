@@ -114,7 +114,11 @@ pub fn handle(engine: &mut Engine, event: &Value) -> Option<Value> {
                     .unwrap_or("");
                 on_prompt_with(engine, prefix, session, prompt);
             }
-            if agy { Some(json::obj(vec![])) } else { None }
+            if agy {
+                Some(json::obj(vec![]))
+            } else {
+                None
+            }
         }
         "PostInvocation" if agy => Some(json::obj(vec![])),
         "PreToolUse" if is_write(tool) => on_pre_write(engine, event, session),
@@ -1049,9 +1053,16 @@ mod tests {
         assert_eq!(json::dumps(&handle(&mut engine, &pre0).unwrap()), "{}");
         let task_of = |engine: &mut Engine, id: &str| -> Option<String> {
             engine
-                .call("get_agent_status", &json::obj(vec![("agent_id", json::s(id))]))
+                .call(
+                    "get_agent_status",
+                    &json::obj(vec![("agent_id", json::s(id))]),
+                )
                 .ok()
-                .and_then(|v| v.get("current_task").and_then(Value::as_str).map(String::from))
+                .and_then(|v| {
+                    v.get("current_task")
+                        .and_then(Value::as_str)
+                        .map(String::from)
+                })
         };
         assert_eq!(
             task_of(&mut engine, "hub.agy.conv-alpha-1").as_deref(),
@@ -1086,7 +1097,10 @@ mod tests {
                 "toolCall",
                 json::obj(vec![
                     ("name", json::s("edit_file")),
-                    ("args", json::obj(vec![("Path", json::s(target.to_string_lossy()))])),
+                    (
+                        "args",
+                        json::obj(vec![("Path", json::s(target.to_string_lossy()))]),
+                    ),
                 ]),
             ),
         ]);
@@ -1100,7 +1114,10 @@ mod tests {
                 "toolCall",
                 json::obj(vec![
                     ("name", json::s("write_file")),
-                    ("args", json::obj(vec![("Path", json::s(target.to_string_lossy()))])),
+                    (
+                        "args",
+                        json::obj(vec![("Path", json::s(target.to_string_lossy()))]),
+                    ),
                 ]),
             ),
         ]);
@@ -1119,15 +1136,24 @@ mod tests {
                 "toolCall",
                 json::obj(vec![
                     ("name", json::s("edit_file")),
-                    ("args", json::obj(vec![("Path", json::s(target.to_string_lossy()))])),
+                    (
+                        "args",
+                        json::obj(vec![("Path", json::s(target.to_string_lossy()))]),
+                    ),
                 ]),
             ),
         ]);
-        assert_eq!(json::dumps(&handle(&mut engine, &post_write).unwrap()), "{}");
+        assert_eq!(
+            json::dumps(&handle(&mut engine, &post_write).unwrap()),
+            "{}"
+        );
 
         // Second session can now acquire the lock.
         let r2_after = handle(&mut engine, &pre_write_2).unwrap();
-        assert_eq!(r2_after.get("decision").and_then(Value::as_str), Some("allow"));
+        assert_eq!(
+            r2_after.get("decision").and_then(Value::as_str),
+            Some("allow")
+        );
 
         // Stop and PostInvocation emit valid AGY protojson.
         let stop = json::obj(vec![

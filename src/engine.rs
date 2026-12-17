@@ -108,6 +108,32 @@ impl Engine {
             saved?;
             return Ok(value);
         }
+        if tool == "validate_wave" {
+            // The check normalises every glob (file-system reads) and
+            // compares every pair: never under the store lock. Only the
+            // members are read under it, when the call names none.
+            let members = match act_lock::wave_members_from_args(&args)? {
+                Some(members) => {
+                    return Ok(act_lock::wave_verdict(
+                        &members,
+                        self.project_root.as_deref(),
+                        None,
+                    ))
+                }
+                None => {
+                    self.store.begin()?;
+                    let members = act_lock::wave_members_from_state(&self.store.state);
+                    self.store.end();
+                    members
+                }
+            };
+            act_lock::check_wave_size(&members)?;
+            return Ok(act_lock::wave_verdict(
+                &members,
+                self.project_root.as_deref(),
+                Some(act_lock::NO_ACTIVE_AGENTS),
+            ));
+        }
         if blocks(tool, &args) {
             return self.blocking(tool, &args);
         }
@@ -150,7 +176,18 @@ impl Engine {
         Ok(match tool {
             "register_agent" => {
                 let id = need_str(args, "agent_id")?;
-                let parent = opt_str(args, "parent_id");
+                // Re-registering without parent_id keeps the parent the agent
+                // already has, so deregistering and registering again cannot
+                // turn a depth-2 agent into a root with two more levels. A
+                // parent whose row is gone (pruned) cannot be kept.
+                let kept = match opt_str(args, "parent_id") {
+                    Some(_) => None,
+                    None => state
+                        .agent(id)
+                        .and_then(|agent| agent.parent_id.clone())
+                        .filter(|parent| state.agent(parent).is_some()),
+                };
+                let parent = opt_str(args, "parent_id").or(kept.as_deref());
                 act_identity::check_parent_lineage(state, id, parent)?;
                 let worktree = act_identity::worktree_of(root_ref, opt_str(args, "worktree_root"));
                 let mut value = act_identity::register(

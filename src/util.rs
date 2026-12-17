@@ -179,8 +179,79 @@ pub fn detect_project_root(start: &Path) -> Option<PathBuf> {
     None
 }
 
+/// True when two normalised paths name the same file. Windows and macOS
+/// file systems ignore case (by default), so there the comparison folds
+/// case, as scopes and globs already do; elsewhere it is exact. Use it for
+/// every comparison of lock keys: a file not yet created keeps the case it
+/// was given, so two spellings of one new file must meet the same lock.
+pub fn same_path(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    if cfg!(any(windows, target_os = "macos")) {
+        a.chars()
+            .flat_map(char::to_lowercase)
+            .eq(b.chars().flat_map(char::to_lowercase))
+    } else {
+        false
+    }
+}
+
+/// On Windows, the plain form of a path as the file system reads it: a
+/// `\\?\C:\...` or `\\?\UNC\server\...` prefix becomes `C:\...` or
+/// `\\server\...`, and trailing dots and spaces go from each name (Windows
+/// drops them when it opens a file, so `a.rs.` is `a.rs`). Elsewhere the
+/// path is returned unchanged.
+pub fn plain_path(path: &str) -> String {
+    if !cfg!(windows) {
+        return path.to_string();
+    }
+    let unified = path.replace('/', "\\");
+    let body = if let Some(rest) = unified
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| unified.strip_prefix(r"\\.\UNC\"))
+    {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = unified
+        .strip_prefix(r"\\?\")
+        .or_else(|| unified.strip_prefix(r"\\.\"))
+        .filter(|rest| {
+            let bytes = rest.as_bytes();
+            bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+        })
+    {
+        rest.to_string()
+    } else if unified.starts_with(r"\\?\") || unified.starts_with(r"\\.\") {
+        return path.to_string();
+    } else {
+        path.to_string()
+    };
+    let mut out = String::with_capacity(body.len());
+    let mut name = String::new();
+    let flush = |name: &mut String, out: &mut String| {
+        let trimmed = name.trim_end_matches(['.', ' ']);
+        if trimmed.is_empty() || name == "." || name == ".." {
+            out.push_str(name);
+        } else {
+            out.push_str(trimmed);
+        }
+        name.clear();
+    };
+    for ch in body.chars() {
+        if ch == '\\' || ch == '/' {
+            flush(&mut name, &mut out);
+            out.push(ch);
+        } else {
+            name.push(ch);
+        }
+    }
+    flush(&mut name, &mut out);
+    out
+}
+
 pub fn normalize_path(path: &str, project_root: Option<&Path>) -> String {
-    let raw = Path::new(path);
+    let plain = plain_path(path);
+    let raw = Path::new(&plain);
     let root_resolved = project_root.map(soft_resolve);
     let candidate = match &root_resolved {
         Some(root) if is_relative_to_root(raw) => root.join(raw),

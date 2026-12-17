@@ -18,13 +18,19 @@ struct AgentsFile {
     stamp: Option<(std::time::SystemTime, u64)>,
 }
 
-fn config_path(root: &Path) -> PathBuf {
+/// The file whose `agent-tools` block shapes the tool list: AGENTS.md, or
+/// GEMINI.md when there is no AGENTS.md (`ready` reads the same file).
+pub fn config_path(root: &Path) -> PathBuf {
     let a = root.join("AGENTS.md");
     if a.is_file() {
         a
     } else {
         let g = root.join("GEMINI.md");
-        if g.is_file() { g } else { a }
+        if g.is_file() {
+            g
+        } else {
+            a
+        }
     }
 }
 
@@ -679,7 +685,10 @@ mod tests {
             "```agent-tools\ncoordinationhub: tools core\n```\n",
         )
         .unwrap();
-        assert!(agents.changed(), "mid-session GEMINI.md should trigger change");
+        assert!(
+            agents.changed(),
+            "mid-session GEMINI.md should trigger change"
+        );
         assert!(agents
             .text()
             .is_some_and(|t| t.contains("coordinationhub: tools core")));

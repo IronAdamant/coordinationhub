@@ -1265,6 +1265,13 @@ pub fn seam_defect(state: &mut State, args: &Value, root: Option<&Path>) -> Resu
         "HALT_ESCALATE"
     };
     let notified_roots = seam_root_targets(state, reporter);
+    if notified_roots.is_empty() {
+        // Nobody would read the signal: refuse it before anything is
+        // recorded, so the seam's one reopen is not spent on it.
+        return Err(format!(
+            "{TOOL}: no root coordinator is registered to receive the signal (no active agent without a parent, and {reporter:?} has no registered ancestor); nothing was recorded and the reopen is not spent. Register the lead (register_agent with no parent_id) and signal again"
+        ));
+    }
     let peers = affected_peers(state, reporter, &notified_roots, &affected_paths, root);
     let suggested = reopen_allowed.then(|| {
         let reason = util::truncate(

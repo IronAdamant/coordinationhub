@@ -1730,7 +1730,7 @@ pub fn broadcast(
             let norm = normalize_path(path, project_root);
             let worktree = project_root.map(util::path_str);
             for lock in &state.locks {
-                if lock.document_path == norm
+                if util::same_path(&lock.document_path, &norm)
                     && live.iter().any(|id| id == &lock.locked_by)
                     && lock.locked_by != agent_id
                 {

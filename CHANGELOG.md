@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `coordinationhub ready --json` now includes `tools` (`exposed`, `groups_on`, `groups_off` with one-line `enable` hints, `tools_off` for single tools hidden inside an enabled group, and `warnings` or `error` when relevant) and `commands` (the CLI commands that never depend on MCP tool groups), so callers can inspect the active surface directly instead of guessing from a version number.
+
+### Changed
+- `validate_wave` / `coordinationhub validate-wave`: an agent with an empty or omitted scope may write anywhere, so it now overlaps every other agent (reported with `scope: "**"`, listed in `unscoped`, never `"disjoint"`). Zero agents or a missing store now return `valid: false` with a `why_empty` explanation (CLI exit `1`). Explicit wave checks run without holding the store lock, and store-backed checks drop the lock before normalizing globs. Inputs are capped at 100 agents, 1,000 total globs, 1,024 chars per glob, and 200 returned conflicts (with `conflicts_total` when truncated).
+- Lock keys now fold case on Windows and macOS even for files not yet created, matching scope and glob rules. On Windows, trailing dots/spaces and `\\?\` / `\\.\` prefixes normalize to the same lock key.
+- `prune_notifications` preserves `seam.defect` events so pruning cannot reset a seam's reopen cap. `seam_defect` now errors without recording or spending a reopen when no root coordinator is registered to receive the signal.
+- `register_agent` preserves an agent's existing `parent_id` when re-registered without `parent_id`, preventing a depth-2 agent from resetting its lineage depth by deregistering and re-registering.
+- `coordinationhub gate` scope refusals now state the agent's declared scope and what to do next (work inside that scope or ask for it to be widened via `update_agent_status`) instead of repeating the path with "attempted to lock".
+
 ## [1.7.0] - 2026-12-13
 
 Section 2 evolution: enforced write-gate scope checks, `--project-root` path anchoring, coordinator depth cap (`D0 -> D1 -> D2 -> STOP`), pre-wave static `write_set` disjointness (`validate_wave`), and typed cross-wave `SEAM_DEFECT_SIGNAL` alerts (`seam_defect`). Tests are in `tests/section2.rs`.
@@ -14,10 +24,12 @@ Section 2 evolution: enforced write-gate scope checks, `--project-root` path anc
 ### Added
 - `validate_wave` MCP tool (group `locks`, `readOnlyHint: true`, 64 MCP tools in total) and read-only `coordinationhub validate-wave [--agent AGENT=GLOB[,GLOB...]]... [--spec FILE] [--spec-json JSON] [--json]`: exact pairwise glob/prefix disjointness check across candidate wave write sets (or active scoped agents when `agents` is omitted), reporting every overlapping `{agent_a, scope_a, agent_b, scope_b}` pair.
 - `seam_defect` MCP tool (group `seals`) and `coordinationhub seam-defect`: emits a typed Contract 8 `SEAM_DEFECT_SIGNAL` notifying root coordinator(s) with affected peers and suggested `plan_supersede` arguments while enforcing a hard per-`seam_id` reopen cap of `reopen_count <= 1` (`HALT_ESCALATE` on a second signal).
+- Antigravity (AGY) hook support: `coordinationhub hook` accepts AGY payloads (`hookEventName`, `conversationId`, `toolCall`, `workspacePaths`) with the `agy` agent prefix, gates `PreInvocation` on `invocationNum == 0`, and fails open cleanly on malformed input.
+- `GEMINI.md` fallback for MCP tool-group configuration: `serve-mcp` reads `AGENTS.md` first and falls back to `GEMINI.md` when `AGENTS.md` is absent.
 
 ### Changed
 - `coordinationhub gate` (`src/gate.rs::decide`) now enforces `act_lock::scope_violation` (supporting prefixes and `*`/`?`/`**` globs) even without a prior `acquire_lock`, returning `{"allow":false,"reason":...,"scope_violation":{...}}` and exiting `1`.
-- `util::normalize_path` now anchors relative lock and scope paths against `--project-root` rather than process CWD.
+- `util::normalize_path` now anchors relative lock and scope paths against `--project-root` rather than process CWD, and canonicalizes APFS casing on macOS with case-insensitive glob and scope matching on Windows and macOS.
 - `register_agent` enforces `max_coordinator_depth: 2` (`D0 -> D1 -> D2 -> STOP`) and strict acyclicity when `parent_id` is supplied, rejecting depth > 2, self-parenting, cycles, and unregistered/dangling parent chains.
 - `tools_version` is `1.7.0`.
 

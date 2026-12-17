@@ -40,10 +40,10 @@ pub fn decide(state: &State, norm: &str, agent: &str, worktree: Option<&str>) ->
             util::local_stamp(lock.locked_at + lock.lock_ttl)
         ),
         (None, None, Some(hit)) => format!(
-            "{norm}: {}",
-            hit.get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("outside declared scope")
+            "{norm} is outside {agent}'s declared scope {}; do not edit it: work on a file inside that scope, or ask the agent that set the scope to widen it (update_agent_status with scope)",
+            hit.get("declared_scope")
+                .map(json::py_repr)
+                .unwrap_or_else(|| "[]".to_string())
         ),
         (None, None, None) => String::new(),
     };

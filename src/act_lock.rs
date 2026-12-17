@@ -147,7 +147,7 @@ pub fn acquire(
     let worktree = project_root.map(util::path_str);
     let now = util::now();
     if let Some(pos) = state.locks.iter().position(|lock| {
-        lock.document_path == norm
+        util::same_path(&lock.document_path, &norm)
             && lock.locked_by == agent_id
             && lock.region_start == region_start
             && lock.region_end == region_end
@@ -288,7 +288,7 @@ fn blocking_locks(
         .locks
         .iter()
         .filter(|lock| {
-            lock.document_path == norm
+            util::same_path(&lock.document_path, norm)
                 && lock_alive(lock, now)
                 && lock.locked_by != agent_id
                 && worktree_ok(&lock.worktree_root, worktree)
@@ -329,7 +329,7 @@ fn holds_same(
     worktree: Option<&str>,
 ) -> bool {
     state.locks.iter().any(|lock| {
-        lock.document_path == norm
+        util::same_path(&lock.document_path, norm)
             && lock.locked_by == agent_id
             && lock.region_start == region_start
             && lock.region_end == region_end
@@ -370,7 +370,7 @@ pub fn path_list(
             ));
         };
         let norm = normalize_path(text, project_root);
-        if !out.iter().any(|(_, seen)| *seen == norm) {
+        if !out.iter().any(|(_, seen)| util::same_path(seen, &norm)) {
             out.push((text.to_string(), norm));
         }
     }
@@ -878,95 +878,66 @@ fn scope_segments(body: &str) -> Vec<&str> {
     segs
 }
 
+/// A scope glob or prefix made ready for overlap tests once: its root
+/// prefix and its segments (a trailing `**` added, as for prefixes).
+/// Normalising reads the file system, so a wave check prepares each glob
+/// once instead of once per pair.
+pub struct PreparedGlob {
+    prefix: String,
+    segs: Vec<String>,
+}
+
+impl PreparedGlob {
+    pub fn new(glob: &str, project_root: Option<&Path>) -> PreparedGlob {
+        let norm = normalize_path(glob, project_root);
+        let (prefix, body) = split_root_prefix(&norm);
+        PreparedGlob {
+            prefix: prefix.to_string(),
+            segs: scope_segments(body)
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+        }
+    }
+
+    /// True when the two can match at least one common path.
+    pub fn overlaps(&self, other: &PreparedGlob) -> bool {
+        if !prefixes_equal(&self.prefix, &other.prefix) {
+            return false;
+        }
+        let a: Vec<&str> = self.segs.iter().map(String::as_str).collect();
+        let b: Vec<&str> = other.segs.iter().map(String::as_str).collect();
+        path_patterns_overlap(&a, &b)
+    }
+}
+
 /// True when two scope globs/prefixes can match at least one common path under
 /// the hub's prefix + glob (`*`, `?`, `**`) rules. Relative globs are anchored
 /// against `project_root`.
 pub fn globs_overlap(glob_a: &str, glob_b: &str, project_root: Option<&Path>) -> bool {
-    let norm_a = normalize_path(glob_a, project_root);
-    let norm_b = normalize_path(glob_b, project_root);
-    let (pfx_a, body_a) = split_root_prefix(&norm_a);
-    let (pfx_b, body_b) = split_root_prefix(&norm_b);
-    if !prefixes_equal(pfx_a, pfx_b) {
-        return false;
-    }
-    let segs_a = scope_segments(body_a);
-    let segs_b = scope_segments(body_b);
-    path_patterns_overlap(&segs_a, &segs_b)
+    PreparedGlob::new(glob_a, project_root).overlaps(&PreparedGlob::new(glob_b, project_root))
 }
 
-/// Pre-wave static write-set disjointness check (`validate_wave`).
-///
-/// Accepts either an explicit `agents: [{agent_id, scope[]}, ...]` candidate
-/// list (before wave dispatch) or omits `agents` to validate all active
-/// registered agents that declared a `scope`. Returns exact overlapping pairs
-/// whenever two agents' scope globs can match a common path.
-pub fn validate_wave(
-    state: &State,
-    args: &Value,
-    project_root: Option<&Path>,
-) -> Result<Value, String> {
+/// Most agents one `validate_wave` call checks.
+pub const MAX_WAVE_AGENTS: usize = 100;
+/// Most scope globs one `validate_wave` call checks, all agents together.
+pub const MAX_WAVE_GLOBS: usize = 1_000;
+/// Longest scope glob `validate_wave` takes, in characters.
+pub const MAX_WAVE_GLOB_CHARS: usize = 1_024;
+/// Most conflict rows one reply lists; `conflicts_total` gives the count.
+pub const MAX_WAVE_CONFLICTS: usize = 200;
+
+/// One wave member: its id and declared scope. An empty scope means the
+/// agent declared none, so the write gate lets it write anywhere.
+pub type WaveMember = (String, Vec<String>);
+
+/// The wave members an explicit `agents` argument names, checked and
+/// capped; `Ok(None)` when `agents` is omitted (check the store instead).
+pub fn wave_members_from_args(args: &Value) -> Result<Option<Vec<WaveMember>>, String> {
     const TOOL: &str = "validate_wave";
-    let entries: Vec<(String, Vec<String>)> = match args.get("agents") {
-        None | Some(Value::Null) => {
-            let mut active: Vec<(String, Vec<String>)> = state
-                .agents
-                .iter()
-                .filter(|agent| agent.status == "active")
-                .filter_map(|agent| {
-                    let scope = agent_scope(state, &agent.agent_id);
-                    (!scope.is_empty()).then(|| (agent.agent_id.clone(), scope))
-                })
-                .collect();
-            active.sort_by(|a, b| a.0.cmp(&b.0));
-            active
-        }
-        Some(Value::Array(items)) => {
-            let mut out: Vec<(String, Vec<String>)> = Vec::with_capacity(items.len());
-            for (index, item) in items.iter().enumerate() {
-                let at = format!("{TOOL}: agents[{index}]");
-                if !matches!(item, Value::Object(_)) {
-                    return Err(format!("{at} must be an object with agent_id and scope"));
-                }
-                let Some(agent_id) = item
-                    .get("agent_id")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                else {
-                    return Err(format!(
-                        "{at}.agent_id is required and must be a non-empty string"
-                    ));
-                };
-                if out.iter().any(|(seen, _)| seen == agent_id) {
-                    return Err(format!(
-                        "{at}.agent_id {agent_id:?} appears twice in agents; list each wave member once"
-                    ));
-                }
-                let Some(raw_scope) = item.get("scope").and_then(Value::as_array) else {
-                    return Err(format!(
-                        "{at}.scope is required and must be a list of path globs"
-                    ));
-                };
-                let mut globs = Vec::with_capacity(raw_scope.len());
-                for (g_idx, entry) in raw_scope.iter().enumerate() {
-                    let Some(text) = entry.as_str().filter(|s| !s.trim().is_empty()) else {
-                        return Err(format!(
-                            "{at}.scope[{g_idx}] must be a non-empty string path or glob"
-                        ));
-                    };
-                    if text
-                        .chars()
-                        .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
-                    {
-                        return Err(format!(
-                            "{at}.scope[{g_idx}] contains a control character or line break"
-                        ));
-                    }
-                    globs.push(text.to_string());
-                }
-                out.push((agent_id.to_string(), globs));
-            }
-            out
-        }
+    let items = match args.get("agents") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(items)) => items,
         Some(other) => {
             return Err(format!(
                 "{TOOL}: agents must be a list of {{agent_id, scope}} objects (got {})",
@@ -974,32 +945,204 @@ pub fn validate_wave(
             ));
         }
     };
+    if items.len() > MAX_WAVE_AGENTS {
+        return Err(format!(
+            "{TOOL}: agents lists {} members; at most {MAX_WAVE_AGENTS}. Check the wave in parts",
+            items.len()
+        ));
+    }
+    let mut out: Vec<WaveMember> = Vec::with_capacity(items.len());
+    let mut total = 0_usize;
+    for (index, item) in items.iter().enumerate() {
+        let at = format!("{TOOL}: agents[{index}]");
+        if !matches!(item, Value::Object(_)) {
+            return Err(format!("{at} must be an object with agent_id and scope"));
+        }
+        let Some(agent_id) = item
+            .get("agent_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            return Err(format!(
+                "{at}.agent_id is required and must be a non-empty string"
+            ));
+        };
+        if out.iter().any(|(seen, _)| seen == agent_id) {
+            return Err(format!(
+                "{at}.agent_id {agent_id:?} appears twice in agents; list each wave member once"
+            ));
+        }
+        let Some(raw_scope) = item.get("scope").and_then(Value::as_array) else {
+            return Err(format!(
+                "{at}.scope is required and must be a list of path globs ([] for an agent with no scope, which may write anywhere)"
+            ));
+        };
+        total += raw_scope.len();
+        if total > MAX_WAVE_GLOBS {
+            return Err(format!(
+                "{TOOL}: the wave lists more than {MAX_WAVE_GLOBS} scope globs in all; check it in parts or use broader globs"
+            ));
+        }
+        let mut globs = Vec::with_capacity(raw_scope.len());
+        for (g_idx, entry) in raw_scope.iter().enumerate() {
+            let Some(text) = entry.as_str().filter(|s| !s.trim().is_empty()) else {
+                return Err(format!(
+                    "{at}.scope[{g_idx}] must be a non-empty string path or glob"
+                ));
+            };
+            if text.chars().count() > MAX_WAVE_GLOB_CHARS {
+                return Err(format!(
+                    "{at}.scope[{g_idx}] is longer than {MAX_WAVE_GLOB_CHARS} characters"
+                ));
+            }
+            if text
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+            {
+                return Err(format!(
+                    "{at}.scope[{g_idx}] contains a control character or line break"
+                ));
+            }
+            globs.push(text.to_string());
+        }
+        out.push((agent_id.to_string(), globs));
+    }
+    Ok(Some(out))
+}
+
+/// Every active registered agent with its declared scope (empty when it
+/// declared none), sorted by id. Cheap: no path is normalised here, so the
+/// caller can let the store lock go before the check runs.
+pub fn wave_members_from_state(state: &State) -> Vec<WaveMember> {
+    let mut active: Vec<WaveMember> = state
+        .agents
+        .iter()
+        .filter(|agent| agent.status == "active")
+        .map(|agent| (agent.agent_id.clone(), agent_scope(state, &agent.agent_id)))
+        .collect();
+    active.sort_by(|a, b| a.0.cmp(&b.0));
+    active
+}
+
+/// The caps of `validate_wave` for members read from the store (an explicit
+/// list is checked as it is read).
+pub fn check_wave_size(members: &[WaveMember]) -> Result<(), String> {
+    let globs: usize = members.iter().map(|(_, scope)| scope.len().max(1)).sum();
+    if members.len() > MAX_WAVE_AGENTS || globs > MAX_WAVE_GLOBS {
+        return Err(format!(
+            "validate_wave: the store has {} active agents with {globs} scope globs; one check takes at most {MAX_WAVE_AGENTS} agents and {MAX_WAVE_GLOBS} globs. Pass the wave as agents=[{{agent_id, scope}}] (CLI: --agent AGENT=GLOB)",
+            members.len()
+        ));
+    }
+    Ok(())
+}
+
+/// The verdict on a wave. An agent with no scope may write anywhere, so it
+/// overlaps every other member (its scope is shown as `**`, and it is named
+/// in `unscoped`). With no member nothing was checked: `valid` is false and
+/// `why_empty` says why. `empty_why` is that sentence when the caller knows
+/// more (no store, no active agent).
+pub fn wave_verdict(
+    members: &[WaveMember],
+    project_root: Option<&Path>,
+    empty_why: Option<&str>,
+) -> Value {
+    let everywhere = vec!["**".to_string()];
+    let shown: Vec<&Vec<String>> = members
+        .iter()
+        .map(|(_, scope)| if scope.is_empty() { &everywhere } else { scope })
+        .collect();
+    let prepared: Vec<Vec<PreparedGlob>> = shown
+        .iter()
+        .map(|scope| {
+            scope
+                .iter()
+                .map(|glob| PreparedGlob::new(glob, project_root))
+                .collect()
+        })
+        .collect();
+    let unscoped: Vec<String> = members
+        .iter()
+        .filter(|(_, scope)| scope.is_empty())
+        .map(|(id, _)| id.clone())
+        .collect();
     let mut conflicts: Vec<Value> = Vec::new();
-    for i in 0..entries.len() {
-        let (agent_a, scopes_a) = &entries[i];
-        for (agent_b, scopes_b) in &entries[i + 1..] {
-            for glob_a in scopes_a {
-                for glob_b in scopes_b {
-                    if globs_overlap(glob_a, glob_b, project_root) {
-                        conflicts.push(json::obj(vec![
-                            ("agent_a", json::s(agent_a)),
-                            ("scope_a", json::s(glob_a)),
-                            ("agent_b", json::s(agent_b)),
-                            ("scope_b", json::s(glob_b)),
-                        ]));
+    let mut total = 0_usize;
+    for i in 0..members.len() {
+        for j in i + 1..members.len() {
+            for (a, glob_a) in prepared[i].iter().zip(shown[i].iter()) {
+                for (b, glob_b) in prepared[j].iter().zip(shown[j].iter()) {
+                    if a.overlaps(b) {
+                        total += 1;
+                        if conflicts.len() < MAX_WAVE_CONFLICTS {
+                            conflicts.push(json::obj(vec![
+                                ("agent_a", json::s(&members[i].0)),
+                                ("scope_a", json::s(glob_a)),
+                                ("agent_b", json::s(&members[j].0)),
+                                ("scope_b", json::s(glob_b)),
+                            ]));
+                        }
                     }
                 }
             }
         }
     }
-    let disjoint = conflicts.is_empty();
-    Ok(json::obj(vec![
-        ("valid", json::b(disjoint)),
+    let disjoint = total == 0;
+    let valid = disjoint && !members.is_empty();
+    let mut reply = vec![
+        ("valid", json::b(valid)),
         ("disjoint", json::b(disjoint)),
-        ("checked_agents", json::i(entries.len() as i64)),
+        ("checked_agents", json::i(members.len() as i64)),
         ("conflicts", json::arr(conflicts)),
-    ]))
+    ];
+    if total > MAX_WAVE_CONFLICTS {
+        reply.push(("conflicts_total", json::i(total as i64)));
+    }
+    if !unscoped.is_empty() {
+        reply.push(("unscoped", json::string_list(&unscoped)));
+        reply.push((
+            "note",
+            json::s(format!(
+                "{} declared no scope, so the write gate lets {} write anywhere; give each a scope (update_agent_status with scope) to make the wave disjoint",
+                unscoped.join(", "),
+                if unscoped.len() == 1 { "it" } else { "them" }
+            )),
+        ));
+    }
+    if members.is_empty() {
+        reply.push((
+            "why_empty",
+            json::s(empty_why.unwrap_or(
+                "no agents to check, so nothing is shown disjoint; pass the wave as agents=[{agent_id, scope}] (CLI: --agent AGENT=GLOB)",
+            )),
+        ));
+    }
+    json::obj(reply)
 }
+
+/// Pre-wave static write-set disjointness check (`validate_wave`).
+///
+/// Accepts either an explicit `agents: [{agent_id, scope[]}, ...]` candidate
+/// list (before wave dispatch) or omits `agents` to check every active
+/// registered agent. Returns exact overlapping pairs whenever two agents'
+/// scope globs can match a common path; an agent with no scope overlaps all.
+pub fn validate_wave(
+    state: &State,
+    args: &Value,
+    project_root: Option<&Path>,
+) -> Result<Value, String> {
+    Ok(match wave_members_from_args(args)? {
+        Some(members) => wave_verdict(&members, project_root, None),
+        None => {
+            let members = wave_members_from_state(state);
+            check_wave_size(&members)?;
+            wave_verdict(&members, project_root, Some(NO_ACTIVE_AGENTS))
+        }
+    })
+}
+
+/// `why_empty` when the store has no active agent.
+pub const NO_ACTIVE_AGENTS: &str = "the store has no active agent, so nothing is shown disjoint; pass the wave as agents=[{agent_id, scope}] (CLI: --agent AGENT=GLOB), or check again once the wave has registered";
 
 fn ownership_warning(
     state: &mut State,
@@ -1010,7 +1153,7 @@ fn ownership_warning(
     let owner = state
         .ownership
         .iter()
-        .find(|row| row.document_path == norm)
+        .find(|row| util::same_path(&row.document_path, norm))
         .map(|row| row.assigned_agent_id.clone())?;
     if owner == agent_id {
         return None;
@@ -1043,7 +1186,9 @@ fn proximity_warning(state: &State, norm: &str, agent_id: &str) -> Option<Value>
         .intents
         .iter()
         .filter(|row| {
-            row.document_path == norm && row.agent_id != agent_id && row.declared_at + row.ttl > now
+            util::same_path(&row.document_path, norm)
+                && row.agent_id != agent_id
+                && row.declared_at + row.ttl > now
         })
         .collect();
     if conflicts.is_empty() {
@@ -1091,7 +1236,7 @@ pub fn release(
     let rows: Vec<&Lock> = state
         .locks
         .iter()
-        .filter(|lock| lock.document_path == norm && same_region(lock))
+        .filter(|lock| util::same_path(&lock.document_path, &norm) && same_region(lock))
         .collect();
     let any_rows = !rows.is_empty();
     let own: Vec<(i64, bool)> = rows
@@ -1103,7 +1248,9 @@ pub fn release(
         // Every row this agent has here ran out of TTL: say so instead of
         // releasing a lock the agent no longer had.
         let (_, expired) = take_locks(state, now, |lock| {
-            lock.document_path == norm && lock.locked_by == agent_id && same_region(lock)
+            util::same_path(&lock.document_path, &norm)
+                && lock.locked_by == agent_id
+                && same_region(lock)
         });
         let at = expired.iter().map(expiry).fold(f64::MIN, f64::max);
         clear_lapse(state, agent_id, Some((&norm, region_start, region_end)));
@@ -1116,7 +1263,7 @@ pub fn release(
                 .locks
                 .iter()
                 .filter(|lock| {
-                    lock.document_path == norm
+                    util::same_path(&lock.document_path, &norm)
                         && lock.locked_by == agent_id
                         && lock.region_start.is_some()
                 })
@@ -1180,7 +1327,7 @@ pub fn refresh(
     let norm = normalize_path(document_path, project_root);
     let now = util::now();
     let mine = |lock: &Lock| {
-        lock.document_path == norm
+        util::same_path(&lock.document_path, &norm)
             && lock.locked_by == agent_id
             && lock.region_start == region_start
             && lock.region_end == region_end
@@ -1246,7 +1393,9 @@ fn live_holder(state: &State, path: &str, agent_id: &str, now: f64) -> Option<St
         .locks
         .iter()
         .find(|lock| {
-            lock.document_path == path && lock.locked_by != agent_id && lock_alive(lock, now)
+            util::same_path(&lock.document_path, path)
+                && lock.locked_by != agent_id
+                && lock_alive(lock, now)
         })
         .map(|lock| lock.locked_by.clone())
 }
@@ -1303,7 +1452,9 @@ pub struct Lapse {
 
 impl Lapse {
     fn matches(&self, path: &str, start: Option<i64>, end: Option<i64>) -> bool {
-        self.document_path == path && self.region_start == start && self.region_end == end
+        util::same_path(&self.document_path, path)
+            && self.region_start == start
+            && self.region_end == end
     }
 
     pub fn to_value(&self) -> Value {
@@ -1464,7 +1615,7 @@ pub fn status(state: &State, document_path: &str, project_root: Option<&Path>) -
     let active: Vec<&Lock> = state
         .locks
         .iter()
-        .filter(|lock| lock.document_path == norm && lock_alive(lock, now))
+        .filter(|lock| util::same_path(&lock.document_path, &norm) && lock_alive(lock, now))
         .collect();
     if active.is_empty() {
         return json::obj(vec![("locked", json::b(false))]);
@@ -1611,19 +1762,28 @@ pub fn prune_notifications(
 ) -> i64 {
     let now = util::now();
     let before = state.notifications.len() + state.hub_events.len();
+    // `seam.defect` events are the record of how often each seam was
+    // reopened: pruning them would reset that cap, so they always stay
+    // (housekeeping keeps them too).
+    let (kept, mut events): (Vec<_>, Vec<_>) = std::mem::take(&mut state.hub_events)
+        .into_iter()
+        .partition(|row| row.topic == "seam.defect");
     if let Some(age) = max_age {
         let cutoff = now - age;
         state.notifications.retain(|row| row.created_at >= cutoff);
-        state.hub_events.retain(|row| row.created_at >= cutoff);
+        events.retain(|row| row.created_at >= cutoff);
     }
     if let Some(max_entries) = max_entries {
         trim_oldest(&mut state.notifications, max_entries, |row| {
             (row.created_at, row.id)
         });
-        trim_oldest(&mut state.hub_events, max_entries, |row| {
-            (row.created_at, row.id)
-        });
+        trim_oldest(&mut events, max_entries, |row| (row.created_at, row.id));
     }
+    if !kept.is_empty() {
+        events.extend(kept);
+        events.sort_by_key(|row| row.id);
+    }
+    state.hub_events = events;
     (before - state.notifications.len() - state.hub_events.len()) as i64
 }
 

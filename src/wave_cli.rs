@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 pub const VALIDATE_WAVE_USAGE: &str = "usage: coordinationhub validate-wave [--agent AGENT=GLOB[,GLOB...]]... [--spec FILE] [--spec-json JSON] [--json] [--storage-dir DIR] [--project-root DIR] [--namespace NS]";
 
-const VALIDATE_WAVE_HELP: &str = "Check pairwise-disjoint scope globs across a wave before dispatch. Changes nothing.\n\n  --agent AGENT=GLOB[,GLOB...]  candidate agent and comma-separated scope globs (repeatable)\n  --spec FILE                   JSON file (or - for stdin) holding [{agent_id, scope}] or {agents: [...]}\n  --spec-json JSON              inline JSON holding [{agent_id, scope}] or {agents: [...]}\n  -j, --json                    print the validate_wave reply as JSON\n  --storage-dir DIR             the store (used when no --agent/--spec is given)\n  --project-root DIR            the project root (anchors relative scope globs)\n  --namespace NS                accepted for symmetry; no effect\n\nExit 0 disjoint, 1 overlap found, 2 bad arguments or unreadable input/store.";
+const VALIDATE_WAVE_HELP: &str = "Check pairwise-disjoint scope globs across a wave before dispatch. Changes nothing.\n\n  --agent AGENT=GLOB[,GLOB...]  candidate agent and comma-separated scope globs (repeatable)\n  --spec FILE                   JSON file (or - for stdin) holding [{agent_id, scope}] or {agents: [...]}\n  --spec-json JSON              inline JSON holding [{agent_id, scope}] or {agents: [...]}\n  -j, --json                    print the validate_wave reply as JSON\n  --storage-dir DIR             the store (used when no --agent/--spec is given)\n  --project-root DIR            the project root (anchors relative scope globs)\n  --namespace NS                accepted for symmetry; no effect\n\nAn agent with no scope may write anywhere, so it overlaps every other agent. With no agent to check (no store, no active agent) nothing passes.\n\nExit 0 disjoint, 1 overlap found or nothing to check, 2 bad arguments or unreadable input/store.";
 
 pub const SEAM_DEFECT_USAGE: &str = "usage: coordinationhub seam-defect --seam-id ID --reporter AGENT --clause TEXT --evidence TEXT --delta TEXT --path GLOB [--path GLOB ...] [--wave WAVE] [--reopen-count N] [--json] [--storage-dir DIR] [--project-root DIR] [--namespace NS]";
 
@@ -208,27 +208,43 @@ pub fn validate_wave_main(args: &[String]) -> i32 {
     }
 
     let detected = gate::detect_root(project.as_deref());
-    let state = if explicit {
-        crate::db::State::default()
+    let reply = if explicit {
+        let payload = json::obj(vec![("agents", json::arr(candidates))]);
+        match act_lock::wave_members_from_args(&payload) {
+            Ok(members) => {
+                act_lock::wave_verdict(&members.unwrap_or_default(), detected.as_deref(), None)
+            }
+            Err(err) => {
+                eprintln!("{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}");
+                return 2;
+            }
+        }
     } else {
-        match gate::read_state_for(storage.as_deref(), detected.as_deref()) {
-            Ok(state) => state.unwrap_or_default(),
+        let storage = crate::db::resolve_storage(storage.as_deref(), detected.as_deref());
+        match gate::read_state_for(Some(&storage), detected.as_deref()) {
+            Ok(Some(state)) => {
+                let members = act_lock::wave_members_from_state(&state);
+                if let Err(err) = act_lock::check_wave_size(&members) {
+                    eprintln!("{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}");
+                    return 2;
+                }
+                act_lock::wave_verdict(
+                    &members,
+                    detected.as_deref(),
+                    Some(act_lock::NO_ACTIVE_AGENTS),
+                )
+            }
+            Ok(None) => {
+                let why = format!(
+                    "no store at {}, so no agent was checked and nothing is shown disjoint; pass the wave with --agent AGENT=GLOB or --spec FILE, or point --storage-dir at the store",
+                    storage.display()
+                );
+                act_lock::wave_verdict(&[], detected.as_deref(), Some(&why))
+            }
             Err(err) => {
                 eprintln!("Error: {err}");
                 return 2;
             }
-        }
-    };
-    let payload = if explicit {
-        json::obj(vec![("agents", json::arr(candidates))])
-    } else {
-        json::obj(vec![])
-    };
-    let reply = match act_lock::validate_wave(&state, &payload, detected.as_deref()) {
-        Ok(reply) => reply,
-        Err(err) => {
-            eprintln!("{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}");
-            return 2;
         }
     };
     let valid = reply.get("valid").and_then(Value::as_bool) == Some(true);
@@ -240,6 +256,8 @@ pub fn validate_wave_main(args: &[String]) -> i32 {
             .and_then(Value::as_i64)
             .unwrap_or(0);
         println!("valid: {count} agent(s), pairwise disjoint");
+    } else if let Some(why) = reply.get("why_empty").and_then(Value::as_str) {
+        println!("not checked: {why}");
     } else {
         let conflicts = reply
             .get("conflicts")
@@ -254,6 +272,15 @@ pub fn validate_wave_main(args: &[String]) -> i32 {
                 get("agent_b"),
                 get("scope_b")
             );
+        }
+        if let Some(total) = reply.get("conflicts_total").and_then(Value::as_i64) {
+            println!(
+                "({total} conflicts in all; the first {} are shown)",
+                conflicts.len()
+            );
+        }
+        if let Some(note) = reply.get("note").and_then(Value::as_str) {
+            println!("{note}");
         }
     }
     if valid {

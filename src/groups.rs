@@ -497,6 +497,22 @@ impl Surface {
         })
     }
 
+    /// What to change so `tool` is listed, in one line; `None` when it is.
+    pub fn enable_hint(&self, tool: &str) -> Option<String> {
+        let item = self.hidden.iter().find(|item| item.tool == tool)?;
+        let word = &item.word;
+        Some(match (item.source, item.allowlist) {
+            (Source::Env, false) => format!("remove \"{word}\" from {DISABLE_VAR}"),
+            (Source::Env, true) => format!("add \"{word}\" to {TOOLS_VAR}"),
+            (Source::AgentsMd, false) => format!(
+                "remove \"{word}\" from the \"{AGENTS_TOOL}: disable\" line of the AGENTS.md agent-tools block"
+            ),
+            (Source::AgentsMd, true) => format!(
+                "add \"{word}\" to the \"{AGENTS_TOOL}: tools\" line of the AGENTS.md agent-tools block"
+            ),
+        })
+    }
+
     /// Groups with at least one exposed tool, comma separated.
     pub fn active_groups(&self) -> String {
         GROUPS

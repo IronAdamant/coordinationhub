@@ -48,7 +48,7 @@ Version 1.0.0 replaced the earlier Python 0.8.0 program with matching commands, 
 1. **Enforced write-gate scope checks (`src/gate.rs`):** `coordinationhub gate PATH --agent-id AGENT [--json]` now enforces declared agent `scope` prefixes and globs (`*`, `?`, `**`) in addition to superseded plan areas and other agents' live locks—even when no `acquire_lock` was called. Returns `{"allow":false,"reason":...,"scope_violation":{...}}` and exits `1`. Pure read-only (`#153`: takes no lock, registers no agent, creates no store).
 2. **`--project-root` path anchoring (`src/util.rs`):** Relative lock and scope paths anchor against `--project-root` rather than process CWD.
 3. **Coordinator lineage depth cap (`src/act_identity.rs`):** `register_agent` enforces `max_coordinator_depth: 2` (`D0 -> D1 -> D2 -> STOP`) and strict acyclicity when `parent_id` is supplied, rejecting depth > 2, self-parenting, cycles, and unregistered or dangling parent chains.
-4. **Pre-wave static `write_set` disjointness (`validate_wave` / `coordinationhub validate-wave`):** New read-only MCP tool (`locks` group, `readOnlyHint: true`, bringing total MCP tools to **64**) and CLI command checking pairwise glob/prefix disjointness across candidate wave scopes (or active scoped agents when omitted). Reports every overlapping `{agent_a, scope_a, agent_b, scope_b}` pair; CLI exits `0` disjoint, `1` overlap, `2` error; read-only (`#153`).
+4. **Pre-wave static `write_set` disjointness (`validate_wave` / `coordinationhub validate-wave`):** Read-only MCP tool (`locks` group, `readOnlyHint: true`, 64 MCP tools total) and CLI command checking pairwise glob/prefix disjointness across candidate wave scopes (or every active agent when omitted; unscoped agents overlap all others, and empty waves or missing stores return `valid: false` with `why_empty`). Runs outside the store lock and caps input at 100 agents / 1,000 globs; CLI exits `0` disjoint, `1` overlap or nothing to check, `2` error.
 5. **Typed cross-wave `SEAM_DEFECT_SIGNAL` (`seam_defect` / `coordinationhub seam-defect`):** New MCP tool (`seals` group) and CLI command notifying root coordinator(s) with affected peers and suggested `plan_supersede` arguments while enforcing a hard per-`seam_id` reopen cap of `reopen_count <= 1` (`REOPEN_UPSTREAM` exit `0`, `HALT_ESCALATE` exit `1` on a second signal).
 6. **Antigravity (AGY) support:** `coordinationhub hook` accepts AGY hook payloads (`hookEventName`, `conversationId`, `toolCall`) with host-derived `agy` prefix, and MCP tool-group config reads `AGENTS.md` with `GEMINI.md` fallback.
 
@@ -204,7 +204,7 @@ Known limits:
 | Code | Meaning |
 | --- | --- |
 | `0` | Done / allow (`gate`) / disjoint (`validate-wave`) / reopen allowed (`seam-defect`) |
-| `1` | Error, `gate` deny, `validate-wave` overlap, `seam-defect` `HALT_ESCALATE`, invalid spec, or failed `doctor` check |
+| `1` | Error, `gate` deny, `validate-wave` overlap or nothing to check, `seam-defect` `HALT_ESCALATE`, invalid spec, or failed `doctor` check |
 | `2` | Usage error or invalid `COORDINATIONHUB_TOOLS` / `COORDINATIONHUB_DISABLE` |
 | `3` | Not found (`assign-task`, `cancel-spawn`, `request-subagent-deregistration`) |
 | `4` | Held by another agent (`acquire-lock`, `assign-task`, `refresh-coordinator-lease`) |
