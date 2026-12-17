@@ -514,13 +514,13 @@ pub fn scan(
         let assigned = state
             .ownership
             .iter()
-            .find(|row| row.document_path == rel)
+            .find(|row| util::same_path(&row.document_path, &rel))
             .map(|row| row.assigned_agent_id.clone())
             .unwrap_or_else(|| fallback.clone());
         if let Some(row) = state
             .ownership
             .iter_mut()
-            .find(|row| row.document_path == rel)
+            .find(|row| util::same_path(&row.document_path, &rel))
         {
             row.assigned_agent_id = assigned.clone();
             row.assigned_at = now;
@@ -776,7 +776,7 @@ fn build_node(
         if let Some(owner) = state
             .ownership
             .iter()
-            .find(|row| row.document_path == lock.document_path)
+            .find(|row| util::same_path(&row.document_path, &lock.document_path))
             .map(|row| row.assigned_agent_id.clone())
         {
             if owner != agent_id {
@@ -1955,7 +1955,7 @@ pub fn dashboard(state: &State) -> Value {
                         let owner = state
                             .ownership
                             .iter()
-                            .find(|row| row.document_path == lock.document_path)
+                            .find(|row| util::same_path(&row.document_path, &lock.document_path))
                             .map(|row| row.assigned_agent_id.clone());
                         json::obj(vec![
                             ("id", json::i(lock.id)),
@@ -2057,7 +2057,11 @@ pub fn dashboard(state: &State) -> Value {
 
 pub fn claim_ownership(state: &mut State, path: &str, agent_id: &str, project_root: Option<&Path>) {
     let norm = normalize_path(path, project_root);
-    if state.ownership.iter().any(|row| row.document_path == norm) {
+    if state
+        .ownership
+        .iter()
+        .any(|row| util::same_path(&row.document_path, &norm))
+    {
         return;
     }
     state.ownership.push(Ownership {

@@ -883,7 +883,7 @@ pub fn declare_intent(
     if let Some(row) = state
         .intents
         .iter_mut()
-        .find(|row| row.agent_id == agent_id && row.document_path == path)
+        .find(|row| row.agent_id == agent_id && util::same_path(&row.document_path, &path))
     {
         row.intent = intent;
         row.declared_at = now;
@@ -950,7 +950,7 @@ pub fn clear_intent(
         !(row.agent_id == agent_id
             && norm
                 .as_ref()
-                .map(|path| row.document_path == *path)
+                .map(|path| util::same_path(&row.document_path, path))
                 .unwrap_or(true))
     });
     json::obj(vec![

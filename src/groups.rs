@@ -430,9 +430,6 @@ impl Surface {
         }
         if let Some(names) = &disable {
             for tool in &tools_all {
-                if hidden.iter().any(|item| item.tool == *tool) {
-                    continue;
-                }
                 let group = group_of(tool).unwrap_or("core");
                 if let Some(name) = names
                     .iter()
@@ -497,20 +494,28 @@ impl Surface {
         })
     }
 
-    /// What to change so `tool` is listed, in one line; `None` when it is.
-    pub fn enable_hint(&self, tool: &str) -> Option<String> {
-        let item = self.hidden.iter().find(|item| item.tool == tool)?;
-        let word = &item.word;
-        Some(match (item.source, item.allowlist) {
-            (Source::Env, false) => format!("remove \"{word}\" from {DISABLE_VAR}"),
-            (Source::Env, true) => format!("add \"{word}\" to {TOOLS_VAR}"),
-            (Source::AgentsMd, false) => format!(
-                "remove \"{word}\" from the \"{AGENTS_TOOL}: disable\" line of the AGENTS.md agent-tools block"
-            ),
-            (Source::AgentsMd, true) => format!(
-                "add \"{word}\" to the \"{AGENTS_TOOL}: tools\" line of the AGENTS.md agent-tools block"
-            ),
-        })
+    /// Every change needed so `tool` is listed (empty when it already is).
+    /// `config_file` is the filename read for the `agent-tools` block (e.g.
+    /// `"AGENTS.md"` or `"GEMINI.md"`).
+    pub fn enable_hints(&self, tool: &str, config_file: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for item in self.hidden.iter().filter(|item| item.tool == tool) {
+            let word = &item.word;
+            let hint = match (item.source, item.allowlist) {
+                (Source::Env, false) => format!("remove \"{word}\" from {DISABLE_VAR}"),
+                (Source::Env, true) => format!("add \"{word}\" to {TOOLS_VAR}"),
+                (Source::AgentsMd, false) => format!(
+                    "remove \"{word}\" from the \"{AGENTS_TOOL}: disable\" line of the {config_file} agent-tools block"
+                ),
+                (Source::AgentsMd, true) => format!(
+                    "add \"{word}\" to the \"{AGENTS_TOOL}: tools\" line of the {config_file} agent-tools block"
+                ),
+            };
+            if !out.contains(&hint) {
+                out.push(hint);
+            }
+        }
+        out
     }
 
     /// Groups with at least one exposed tool, comma separated.

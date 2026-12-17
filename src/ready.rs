@@ -28,7 +28,11 @@ pub const COMMANDS: &[&str] = &[
 /// the one change that turns it on), `tools_off` (single tools hidden inside
 /// a group that is on) and `warnings` about the agent-tools block. A bad
 /// switch variable stops the server, so it is reported as `error`.
-pub fn tools_report(switches: Result<EnvSwitches, String>, agents_md: Option<&str>) -> Value {
+pub fn tools_report(
+    switches: Result<EnvSwitches, String>,
+    agents_md: Option<&str>,
+    config_file: &str,
+) -> Value {
     let switches = match switches {
         Ok(switches) => switches,
         Err(line) => {
@@ -59,7 +63,7 @@ pub fn tools_report(switches: Result<EnvSwitches, String>, agents_md: Option<&st
                     ("group", json::s(*group)),
                     (
                         "enable",
-                        json::s(surface.enable_hint(tool).unwrap_or_default()),
+                        json::s(surface.enable_hints(tool, config_file).join("; ")),
                     ),
                 ]));
             }
@@ -67,9 +71,11 @@ pub fn tools_report(switches: Result<EnvSwitches, String>, agents_md: Option<&st
         }
         // One hint per distinct cause, so a group hidden by two keys names both.
         let mut hints: Vec<String> = Vec::new();
-        for hint in hidden.iter().filter_map(|tool| surface.enable_hint(tool)) {
-            if !hints.contains(&hint) {
-                hints.push(hint);
+        for tool in &hidden {
+            for hint in surface.enable_hints(tool, config_file) {
+                if !hints.contains(&hint) {
+                    hints.push(hint);
+                }
             }
         }
         groups_off.push(json::obj(vec![
@@ -192,23 +198,44 @@ pub fn run(
     } else {
         report(&storage, None)
     };
-    let agents_md =
-        std::fs::read_to_string(crate::mcp::config_path(&surface_root(project_root))).ok();
+    let config_path = crate::mcp::config_path(&surface_root(project_root));
+    let config_file = config_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("AGENTS.md");
+    let agents_md = std::fs::read_to_string(&config_path).ok();
+    let switches = EnvSwitches::from_env();
+    let env_err = switches.as_ref().err().cloned();
+    let tools = tools_report(switches, agents_md.as_deref(), config_file);
     if let Value::Object(pairs) = &mut value {
-        pairs.push((
-            "tools".to_string(),
-            tools_report(EnvSwitches::from_env(), agents_md.as_deref()),
-        ));
+        if let Some(err) = &env_err {
+            for (k, v) in pairs.iter_mut() {
+                if k == "ready" {
+                    *v = json::b(false);
+                } else if k == "state" {
+                    *v = json::s("error");
+                } else if k == "fix" {
+                    *v = json::s(err);
+                }
+            }
+        }
+        pairs.push(("tools".to_string(), tools));
         let commands = COMMANDS.iter().map(|name| json::s(*name)).collect();
         pairs.push(("commands".to_string(), json::arr(commands)));
     }
     if as_json {
         println!("{}", json::dumps_tight(&value));
+    } else if let Some(err) = &env_err {
+        println!("not ready: {err}");
     } else {
         println!(
             "{}",
             value.get("summary").and_then(Value::as_str).unwrap_or("")
         );
     }
-    0
+    if env_err.is_some() {
+        1
+    } else {
+        0
+    }
 }

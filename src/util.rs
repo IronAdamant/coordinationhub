@@ -198,20 +198,22 @@ pub fn same_path(a: &str, b: &str) -> bool {
 }
 
 /// On Windows, the plain form of a path as the file system reads it: a
-/// `\\?\C:\...` or `\\?\UNC\server\...` prefix becomes `C:\...` or
-/// `\\server\...`, and trailing dots and spaces go from each name (Windows
-/// drops them when it opens a file, so `a.rs.` is `a.rs`). Elsewhere the
-/// path is returned unchanged.
+/// `\\?\C:\...` or `\\?\UNC\server\...` prefix (any case) becomes `C:\...`
+/// or `\\server\...`, NTFS alternate data stream suffixes (`:stream`,
+/// `::$DATA`) on non-drive segments are stripped, and trailing dots and
+/// spaces go from each name (Windows drops them when it opens a file, so
+/// `a.rs.` and `a.rs::$DATA` are `a.rs`). Elsewhere the path is returned
+/// unchanged.
 pub fn plain_path(path: &str) -> String {
     if !cfg!(windows) {
         return path.to_string();
     }
     let unified = path.replace('/', "\\");
-    let body = if let Some(rest) = unified
-        .strip_prefix(r"\\?\UNC\")
-        .or_else(|| unified.strip_prefix(r"\\.\UNC\"))
+    let body = if unified.len() >= 8
+        && (unified[..8].eq_ignore_ascii_case(r"\\?\unc\")
+            || unified[..8].eq_ignore_ascii_case(r"\\.\unc\"))
     {
-        format!(r"\\{rest}")
+        format!(r"\\{}", &unified[8..])
     } else if let Some(rest) = unified
         .strip_prefix(r"\\?\")
         .or_else(|| unified.strip_prefix(r"\\.\"))
@@ -228,24 +230,42 @@ pub fn plain_path(path: &str) -> String {
     };
     let mut out = String::with_capacity(body.len());
     let mut name = String::new();
-    let flush = |name: &mut String, out: &mut String| {
-        let trimmed = name.trim_end_matches(['.', ' ']);
-        if trimmed.is_empty() || name == "." || name == ".." {
-            out.push_str(name);
+    let mut first_segment = true;
+    let flush = |name: &mut String, out: &mut String, is_first: &mut bool| {
+        let bytes = name.as_bytes();
+        let is_drive =
+            *is_first && bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+        // Strip NTFS alternate data stream suffix (`:stream` or `::$DATA`),
+        // preserving the leading drive prefix (`C:`) on the first segment.
+        let base = if is_drive {
+            match name[2..].find(':') {
+                Some(idx) => &name[..2 + idx],
+                None => name.as_str(),
+            }
+        } else {
+            match name.find(':') {
+                Some(idx) => &name[..idx],
+                None => name.as_str(),
+            }
+        };
+        let trimmed = base.trim_end_matches(['.', ' ']);
+        if trimmed.is_empty() || base == "." || base == ".." {
+            out.push_str(base);
         } else {
             out.push_str(trimmed);
         }
+        *is_first = false;
         name.clear();
     };
     for ch in body.chars() {
         if ch == '\\' || ch == '/' {
-            flush(&mut name, &mut out);
+            flush(&mut name, &mut out, &mut first_segment);
             out.push(ch);
         } else {
             name.push(ch);
         }
     }
-    flush(&mut name, &mut out);
+    flush(&mut name, &mut out, &mut first_segment);
     out
 }
 

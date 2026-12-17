@@ -979,20 +979,38 @@ fn segment_match(pattern: &[char], text: &[char]) -> bool {
 }
 
 fn segments_match(pattern: &[&str], path: &[&str]) -> bool {
-    match pattern.split_first() {
-        None => path.is_empty(),
-        Some((&"**", rest)) => {
-            segments_match(rest, path) || (!path.is_empty() && segments_match(pattern, &path[1..]))
-        }
-        Some((first, rest)) => match path.split_first() {
-            None => false,
-            Some((head, tail)) => {
-                let p: Vec<char> = first.chars().collect();
-                let t: Vec<char> = head.chars().collect();
-                segment_match(&p, &t) && segments_match(rest, tail)
+    // Iterative two-pointer match: linear in pattern + path even with many `**`.
+    let (mut p, mut t) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while t < path.len() {
+        if p < pattern.len() && pattern[p] == "**" {
+            star = Some((p, t));
+            p += 1;
+        } else if p < pattern.len() {
+            let p_chars: Vec<char> = pattern[p].chars().collect();
+            let t_chars: Vec<char> = path[t].chars().collect();
+            if segment_match(&p_chars, &t_chars) {
+                p += 1;
+                t += 1;
+            } else if let Some((sp, st)) = star {
+                p = sp + 1;
+                t = st + 1;
+                star = Some((sp, st + 1));
+            } else {
+                return false;
             }
-        },
+        } else if let Some((sp, st)) = star {
+            p = sp + 1;
+            t = st + 1;
+            star = Some((sp, st + 1));
+        } else {
+            return false;
+        }
     }
+    while p < pattern.len() && pattern[p] == "**" {
+        p += 1;
+    }
+    p == pattern.len()
 }
 
 /// The segments of a project-relative path (`\` read as `/`, `./` and
@@ -1085,8 +1103,8 @@ pub fn seam_reopen_count(state: &State, seam_id: &str) -> i64 {
 }
 
 /// Root coordinator(s) to notify for a seam defect reported by `reporter`:
-/// `reporter`'s own root ancestor if registered beneath one, else active root
-/// agents (preferring roots other than `reporter`).
+/// `reporter`'s own active root ancestor if registered beneath one, else active
+/// root agents other than `reporter`. Never notifies `reporter` itself.
 fn seam_root_targets(state: &State, reporter: &str) -> Vec<String> {
     let mut seen: Vec<&str> = vec![reporter];
     let mut cursor = reporter;
@@ -1097,27 +1115,22 @@ fn seam_root_targets(state: &State, reporter: &str) -> Vec<String> {
         seen.push(parent);
         cursor = parent;
     }
-    if cursor != reporter && state.agent(cursor).is_some() {
+    if cursor != reporter
+        && state
+            .agent(cursor)
+            .is_some_and(|agent| agent.status == "active")
+    {
         return vec![cursor.to_string()];
     }
     let mut roots: Vec<String> = state
         .agents
         .iter()
-        .filter(|a| a.status == "active" && is_root(state, &a.agent_id))
+        .filter(|a| a.status == "active" && is_root(state, &a.agent_id) && a.agent_id != reporter)
         .map(|a| a.agent_id.clone())
         .collect();
     roots.sort();
     roots.dedup();
-    let others: Vec<String> = roots
-        .iter()
-        .filter(|id| id.as_str() != reporter)
-        .cloned()
-        .collect();
-    if !others.is_empty() {
-        others
-    } else {
-        roots
-    }
+    roots
 }
 
 /// Active peer agents (excluding `reporter` and `roots`) whose declared scope

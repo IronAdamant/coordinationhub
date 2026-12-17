@@ -158,7 +158,9 @@ fn needed_events(state: &State) -> HashSet<i64> {
         let start = payload.get("region_start").and_then(Value::as_i64);
         let end = payload.get("region_end").and_then(Value::as_i64);
         let entry = open.entry(agent).or_default();
-        entry.retain(|(held, from, to, _)| !(held == path && *from == start && *to == end));
+        entry.retain(|(held, from, to, _)| {
+            !(crate::util::same_path(held, path) && *from == start && *to == end)
+        });
         if topic == "lock.expired" {
             entry.push((path.to_string(), start, end, event.id));
         }

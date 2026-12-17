@@ -321,6 +321,10 @@ fn child_for_raw(engine: &mut Engine, session: &str, raw: &str, kind: &str) -> (
         .unwrap_or_default();
     let url = std::env::var("COORDINATIONHUB_COORDINATION_URL")
         .unwrap_or_else(|_| "http://localhost:9877".into());
+    if act_identity::check_parent_lineage(&engine.store.state, &child, Some(&parent)).is_err() {
+        engine.store.end();
+        return (child, false);
+    }
     let _ = act_identity::register(
         &mut engine.store.state,
         &child,
@@ -369,16 +373,18 @@ fn ensure_with(
         .unwrap_or_default();
     let url = std::env::var("COORDINATIONHUB_COORDINATION_URL")
         .unwrap_or_else(|_| "http://localhost:9877".into());
-    let _ = act_identity::register(
-        &mut engine.store.state,
-        agent_id,
-        parent,
-        &worktree,
-        raw,
-        Some(prefix),
-        engine.graph.is_some(),
-        &url,
-    );
+    let _ = act_identity::check_parent_lineage(&engine.store.state, agent_id, parent).map(|()| {
+        act_identity::register(
+            &mut engine.store.state,
+            agent_id,
+            parent,
+            &worktree,
+            raw,
+            Some(prefix),
+            engine.graph.is_some(),
+            &url,
+        )
+    });
     let _ = engine.store.commit();
     engine.store.end();
 }

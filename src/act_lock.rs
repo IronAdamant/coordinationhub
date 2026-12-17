@@ -673,7 +673,7 @@ pub fn scope_violation(
         (
             "message",
             json::s(format!(
-                "Agent {agent_id} declared scope {} but attempted to lock {norm}",
+                "Agent {agent_id} declared scope {}, which does not include {norm}",
                 json::py_repr(&shown)
             )),
         ),
@@ -759,11 +759,97 @@ fn scope_entry_covers(scope_entry: &str, norm: &str, project_root: Option<&Path>
     }
 }
 
+/// Collapse consecutive `*` wildcards in one segment into a single `*`.
+fn collapse_stars(seg: &str) -> String {
+    let mut out = String::with_capacity(seg.len());
+    let mut prev_star = false;
+    for ch in seg.chars() {
+        if ch == '*' {
+            if !prev_star {
+                out.push('*');
+            }
+            prev_star = true;
+        } else {
+            out.push(ch);
+            prev_star = false;
+        }
+    }
+    out
+}
+
+fn seg_chars_eq(a: char, b: char) -> bool {
+    if cfg!(any(windows, target_os = "macos")) {
+        a.to_lowercase().eq(b.to_lowercase())
+    } else {
+        a == b
+    }
+}
+
+/// Linear single-segment glob match (`*` and `?`) against a literal segment.
+fn segment_matches_literal(pattern: &[char], text: &[char]) -> bool {
+    let (mut p, mut t) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while t < text.len() {
+        if p < pattern.len() && (pattern[p] == '?' || seg_chars_eq(pattern[p], text[t])) {
+            p += 1;
+            t += 1;
+        } else if p < pattern.len() && pattern[p] == '*' {
+            star = Some((p, t));
+            p += 1;
+        } else if let Some((sp, st)) = star {
+            p = sp + 1;
+            t = st + 1;
+            star = Some((sp, st + 1));
+        } else {
+            return false;
+        }
+    }
+    while p < pattern.len() && pattern[p] == '*' {
+        p += 1;
+    }
+    p == pattern.len()
+}
+
 /// Exact product-automaton intersection of two single-segment glob patterns
-/// (`*` = 0+ chars, `?` = 1 char) over non-empty segment strings.
+/// (`*` = 0+ chars, `?` = 1 char) over non-empty segment strings, with O(L)
+/// literal-affix fast paths and a step cap so adversarial wildcard patterns
+/// cannot stall the server (exceeding the cap fails closed as overlapping).
 fn segment_patterns_overlap(a_str: &str, b_str: &str) -> bool {
-    let a: Vec<char> = a_str.chars().collect();
-    let b: Vec<char> = b_str.chars().collect();
+    const MAX_AUTOMATON_STEPS: usize = 25_000;
+    let a: Vec<char> = collapse_stars(a_str).chars().collect();
+    let b: Vec<char> = collapse_stars(b_str).chars().collect();
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let a_has_wild = a.iter().any(|&c| c == '*' || c == '?');
+    let b_has_wild = b.iter().any(|&c| c == '*' || c == '?');
+    if !a_has_wild && !b_has_wild {
+        return a.len() == b.len() && a.iter().zip(b.iter()).all(|(&x, &y)| seg_chars_eq(x, y));
+    }
+    if !b_has_wild {
+        return segment_matches_literal(&a, &b);
+    }
+    if !a_has_wild {
+        return segment_matches_literal(&b, &a);
+    }
+    // Leading literal mismatch (before the first `*` or `?` on either side).
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        if x == '*' || y == '*' || x == '?' || y == '?' {
+            break;
+        }
+        if !seg_chars_eq(x, y) {
+            return false;
+        }
+    }
+    // Trailing literal mismatch (after the last `*` or `?` on either side).
+    for (&x, &y) in a.iter().rev().zip(b.iter().rev()) {
+        if x == '*' || y == '*' || x == '?' || y == '?' {
+            break;
+        }
+        if !seg_chars_eq(x, y) {
+            return false;
+        }
+    }
     let rows = a.len() + 1;
     let cols = b.len() + 1;
     let mut seen = vec![false; rows * cols * 2];
@@ -771,8 +857,15 @@ fn segment_patterns_overlap(a_str: &str, b_str: &str) -> bool {
     let mut stack = Vec::with_capacity(rows + cols);
     seen[idx(0, 0, false)] = true;
     stack.push((0_usize, 0_usize, false));
+    let mut steps = 0_usize;
     while let Some((i, j, ne)) = stack.pop() {
         if i == a.len() && j == b.len() && ne {
+            return true;
+        }
+        steps += 1;
+        if steps > MAX_AUTOMATON_STEPS {
+            // Fail closed (overlap) rather than stalling the server on
+            // pathological wildcard pairs.
             return true;
         }
         let mut push = |ni: usize, nj: usize, nne: bool| {
@@ -798,17 +891,12 @@ fn segment_patterns_overlap(a_str: &str, b_str: &str) -> bool {
                 push(i + 1, j, true);
             }
         }
+        // Push diagonal advance last so LIFO DFS finds overlapping witnesses in O(L).
         if !a_star
             && !b_star
             && i < a.len()
             && j < b.len()
-            && (a[i] == '?'
-                || b[j] == '?'
-                || if cfg!(any(windows, target_os = "macos")) {
-                    a[i].to_lowercase().eq(b[j].to_lowercase())
-                } else {
-                    a[i] == b[j]
-                })
+            && (a[i] == '?' || b[j] == '?' || seg_chars_eq(a[i], b[j]))
         {
             push(i + 1, j + 1, true);
         }
@@ -891,12 +979,19 @@ impl PreparedGlob {
     pub fn new(glob: &str, project_root: Option<&Path>) -> PreparedGlob {
         let norm = normalize_path(glob, project_root);
         let (prefix, body) = split_root_prefix(&norm);
+        let mut segs: Vec<String> = Vec::new();
+        for seg in scope_segments(body) {
+            if seg == "**" {
+                if segs.last().map(String::as_str) != Some("**") {
+                    segs.push("**".to_string());
+                }
+            } else {
+                segs.push(collapse_stars(seg));
+            }
+        }
         PreparedGlob {
             prefix: prefix.to_string(),
-            segs: scope_segments(body)
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
+            segs,
         }
     }
 
@@ -1034,6 +1129,15 @@ pub fn check_wave_size(members: &[WaveMember]) -> Result<(), String> {
             members.len()
         ));
     }
+    for (agent_id, scope) in members {
+        for glob in scope {
+            if glob.chars().count() > MAX_WAVE_GLOB_CHARS {
+                return Err(format!(
+                    "validate_wave: agent {agent_id:?} has a scope glob longer than {MAX_WAVE_GLOB_CHARS} characters"
+                ));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1087,8 +1191,8 @@ pub fn wave_verdict(
             }
         }
     }
-    let disjoint = total == 0;
-    let valid = disjoint && !members.is_empty();
+    let disjoint = total == 0 && !members.is_empty() && unscoped.is_empty();
+    let valid = disjoint;
     let mut reply = vec![
         ("valid", json::b(valid)),
         ("disjoint", json::b(disjoint)),
@@ -1663,7 +1767,7 @@ pub fn list_locks(state: &State, agent_id: Option<&str>) -> Value {
         for lock in state
             .locks
             .iter()
-            .filter(|lock| lock.document_path == path && lock_alive(lock, now))
+            .filter(|lock| util::same_path(&lock.document_path, &path) && lock_alive(lock, now))
         {
             if agent_id.map(|id| lock.locked_by == id).unwrap_or(true) {
                 locks.push(json::obj(vec![
@@ -1860,7 +1964,7 @@ pub fn conflicts(
         .iter()
         .filter(|row| {
             norm.as_ref()
-                .map(|path| row.document_path == *path)
+                .map(|path| util::same_path(&row.document_path, path))
                 .unwrap_or(true)
         })
         .filter(|row| {
@@ -1906,7 +2010,7 @@ pub fn hotspots(state: &State, limit: i64) -> Value {
             let rows: Vec<&Conflict> = state
                 .conflicts
                 .iter()
-                .filter(|row| row.document_path == path)
+                .filter(|row| util::same_path(&row.document_path, &path))
                 .collect();
             let mut agents: Vec<String> = Vec::new();
             for row in &rows {

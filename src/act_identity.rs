@@ -54,12 +54,28 @@ pub fn check_agent_ids(args: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Deepest historical depth recorded for `agent_id` in `state.descendants`.
+/// Persists across deregistration and re-parenting so an agent spawned at
+/// depth 2 cannot lower its depth by reparenting to a shallower ancestor or
+/// by having its parent deregistered.
+fn recorded_depth(state: &State, agent_id: &str) -> usize {
+    state
+        .descendants
+        .iter()
+        .filter(|row| row.descendant_id == agent_id)
+        .map(|row| row.depth.max(0) as usize)
+        .max()
+        .unwrap_or(0)
+}
+
 /// Enforces `max_coordinator_depth: 2` (`D0 -> D1 -> D2 -> STOP`) and strict
 /// acyclicity on `register_agent` whenever `parent_id` is supplied:
 /// - empty `parent_id`, self-parenting, cycles, and unregistered/dangling
 ///   ancestors are rejected cleanly;
+/// - reparenting an existing agent to a shallower depth is rejected;
 /// - any resulting depth > `MAX_COORDINATOR_DEPTH` (including pushing active
-///   descendants of a re-parented agent deeper than 2) is rejected cleanly.
+///   descendants of a re-parented agent deeper than 2, or spawning beneath an
+///   agent whose historical depth was already 2) is rejected cleanly.
 pub fn check_parent_lineage(
     state: &State,
     agent_id: &str,
@@ -110,16 +126,23 @@ pub fn check_parent_lineage(
             }
         }
     }
+    let effective_depth = depth.max(recorded_depth(state, parent) + 1);
+    let prior_depth = recorded_depth(state, agent_id);
+    if prior_depth > 0 && effective_depth < prior_depth {
+        return Err(format!(
+            "register_agent: cannot re-parent {agent_id:?} from depth {prior_depth} to shallower depth {effective_depth}; lineage depth cannot be lowered"
+        ));
+    }
     let below = active_subtree_height(state, agent_id);
-    if depth + below > MAX_COORDINATOR_DEPTH {
+    if effective_depth + below > MAX_COORDINATOR_DEPTH {
         if below == 0 {
             return Err(format!(
-                "register_agent: max_coordinator_depth is {MAX_COORDINATOR_DEPTH} (D0 -> D1 -> D2 -> STOP); registering {agent_id:?} under {parent:?} would reach depth {depth}. Spawn from a shallower coordinator instead"
+                "register_agent: max_coordinator_depth is {MAX_COORDINATOR_DEPTH} (D0 -> D1 -> D2 -> STOP); registering {agent_id:?} under {parent:?} would reach depth {effective_depth}. Spawn from a shallower coordinator instead"
             ));
         }
         return Err(format!(
-            "register_agent: max_coordinator_depth is {MAX_COORDINATOR_DEPTH} (D0 -> D1 -> D2 -> STOP); re-parenting {agent_id:?} under {parent:?} (depth {depth}) would push active descendants to depth {}",
-            depth + below
+            "register_agent: max_coordinator_depth is {MAX_COORDINATOR_DEPTH} (D0 -> D1 -> D2 -> STOP); re-parenting {agent_id:?} under {parent:?} (depth {effective_depth}) would push active descendants to depth {}",
+            effective_depth + below
         ));
     }
     Ok(())
