@@ -16,6 +16,7 @@ use std::sync::Arc;
 pub struct Engine {
     pub store: Store,
     pub project_root: Option<PathBuf>,
+    pub explicit_storage: bool,
     pub namespace: String,
     pub graph: Option<Graph>,
     pub schema: Schema,
@@ -30,17 +31,26 @@ impl Engine {
         project_root: Option<&Path>,
         namespace: &str,
     ) -> Result<Self, String> {
-        let detected = project_root.map(util::soft_resolve).or_else(|| {
-            util::detect_project_root(
-                &std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-            )
-        });
+        Self::open_with_options(storage_dir, project_root, false, namespace)
+    }
+
+    pub fn open_with_options(
+        storage_dir: Option<&Path>,
+        project_root: Option<&Path>,
+        allow_home_root: bool,
+        namespace: &str,
+    ) -> Result<Self, String> {
+        if let Some(dir) = storage_dir {
+            crate::root_guard::reject_unsafe_file_path(&dir.to_string_lossy())?;
+        }
+        let detected = crate::root_guard::resolve_project_root(project_root, allow_home_root)?;
         let storage = db::resolve_storage(storage_dir, detected.as_deref());
         let store = Store::open(&storage)?;
         let schema = validate::load_schema();
         let mut engine = Self {
             store,
             project_root: detected,
+            explicit_storage: storage_dir.is_some(),
             namespace: namespace.to_string(),
             graph: None,
             schema,
@@ -76,33 +86,86 @@ impl Engine {
                 args.py_type_name()
             ));
         }
-        let args = if matches!(args, Value::Null) {
+        let raw_args = if matches!(args, Value::Null) {
             Value::Object(vec![])
         } else {
             args.clone()
         };
-        validate::check_numbers(&args).map_err(|err| format!("Input validation error: {err}"))?;
+        validate::check_numbers(&raw_args)
+            .map_err(|err| format!("Input validation error: {err}"))?;
+        let tool_schema = self
+            .schema
+            .tools
+            .iter()
+            .find(|(name, _)| name == tool)
+            .map(|(_, spec)| spec);
+        let (meta, args) = crate::root_guard::extract_call_meta(tool, tool_schema, &raw_args)?;
+        // Per-call `project_root` routing: when the caller names another repo
+        // and no explicit `--storage-dir` pins this engine, route cleanly to
+        // that repo's store. Otherwise temporarily use the per-call root for
+        // path normalisation while preserving the engine's original root.
+        if let Some(call_root) = meta.project_root.as_ref() {
+            let differs = self.project_root.as_deref() != Some(call_root.as_path());
+            if differs && !self.explicit_storage {
+                let mut routed = Engine::open_with_options(
+                    None,
+                    Some(call_root),
+                    meta.allow_home_root,
+                    &self.namespace,
+                )?;
+                routed.cancel = self.cancel.clone();
+                let res = routed.invoke_inner(tool, &args, check_schema)?;
+                return Ok(if check_schema {
+                    crate::root_guard::shape_compact(res, meta.verbose, meta.max_bytes)
+                } else {
+                    res
+                });
+            }
+            let prev = self.project_root.replace(call_root.clone());
+            let outcome = self.invoke_inner(tool, &args, check_schema);
+            self.project_root = prev;
+            let res = outcome?;
+            return Ok(if check_schema {
+                crate::root_guard::shape_compact(res, meta.verbose, meta.max_bytes)
+            } else {
+                res
+            });
+        }
+        let res = self.invoke_inner(tool, &args, check_schema)?;
+        Ok(if check_schema {
+            crate::root_guard::shape_compact(res, meta.verbose, meta.max_bytes)
+        } else {
+            res
+        })
+    }
+
+    fn invoke_inner(
+        &mut self,
+        tool: &str,
+        args: &Value,
+        check_schema: bool,
+    ) -> Result<Value, String> {
         if tool == "who" {
-            if let Err(err) = who_arguments(&args) {
+            if let Err(err) = who_arguments(args) {
                 return Err(format!("Input validation error: who: {err}"));
             }
         } else if !self.schema.tools.iter().any(|(name, _)| name == tool) {
             return Err(validate::unknown_tool(&self.schema, tool));
         } else if check_schema {
-            validate::validate_tool(&self.schema, tool, &args)
+            validate::validate_tool(&self.schema, tool, args)
                 .map_err(|err| format!("Input validation error: {err}"))?;
         }
         // Checked for the CLI too, which skips the schema.
-        act_lock::check_region_args(tool, &args)?;
+        act_lock::check_region_args(tool, args)?;
         if tool == "register_agent" {
-            act_identity::check_agent_ids(&args)?;
+            act_identity::check_agent_ids(args)?;
         }
         if tool == "who" {
             self.store.begin()?;
-            if let Some(id) = act_identity::caller_of("who", &args) {
+            if let Some(id) = act_identity::caller_of("who", args) {
                 act_identity::touch(&mut self.store.state, id);
             }
-            let value = self.who(&args);
+            let value = self.who(args);
             let saved = self.store.commit();
             self.store.end();
             saved?;
@@ -111,41 +174,54 @@ impl Engine {
         if tool == "validate_wave" {
             // The check normalises every glob (file-system reads) and
             // compares every pair: never under the store lock. Only the
-            // members are read under it, when the call names none.
-            let members = match act_lock::wave_members_from_args(&args)? {
+            // members (or upstream wave state) are read under it.
+            let needs_state = opt_str(args, "upstream_wave_id").is_some();
+            let (members, roles, empty_why, snap) = match act_lock::wave_members_from_args(args)? {
                 Some(members) => {
-                    return Ok(act_lock::wave_verdict(
-                        &members,
-                        self.project_root.as_deref(),
-                        None,
-                    ))
+                    let snap = if needs_state {
+                        self.store.begin()?;
+                        let cloned = self.store.state.clone();
+                        self.store.end();
+                        Some(cloned)
+                    } else {
+                        None
+                    };
+                    (members, act_lock::wave_roles_from_args(args), None, snap)
                 }
                 None => {
                     self.store.begin()?;
                     let members = act_lock::wave_members_from_state(&self.store.state);
+                    let roles = act_lock::wave_roles_from_state(&self.store.state);
+                    let snap = needs_state.then(|| self.store.state.clone());
                     self.store.end();
-                    members
+                    (members, roles, Some(act_lock::NO_ACTIVE_AGENTS), snap)
                 }
             };
-            act_lock::check_wave_size(&members)?;
-            return Ok(act_lock::wave_verdict(
+            if empty_why.is_some() {
+                act_lock::check_wave_size(&members)?;
+            }
+            let base = act_lock::wave_verdict(&members, self.project_root.as_deref(), empty_why);
+            return Ok(act_lock::attach_wave_governance(
+                base,
                 &members,
+                &roles,
+                snap.as_ref(),
+                args,
                 self.project_root.as_deref(),
-                Some(act_lock::NO_ACTIVE_AGENTS),
             ));
         }
-        if blocks(tool, &args) {
-            return self.blocking(tool, &args);
+        if blocks(tool, args) {
+            return self.blocking(tool, args);
         }
         self.store.begin()?;
         // Any call that names its agent shows the agent is alive.
-        let beat = act_identity::caller_of(tool, &args)
+        let beat = act_identity::caller_of(tool, args)
             .map(|id| act_identity::touch(&mut self.store.state, id))
             .unwrap_or(false);
-        let result = self.dispatch(tool, &args);
+        let result = self.dispatch(tool, args);
         match result {
             Ok(value) => {
-                let saved = if read_only(tool, &args) && !beat {
+                let saved = if read_only(tool, args) && !beat {
                     Ok(())
                 } else {
                     self.store.commit()
@@ -232,7 +308,35 @@ impl Engine {
                 value
             }
             "heartbeat" => act_identity::heartbeat(state, need_str(args, "agent_id")?),
-            "deregister_agent" => act_identity::deregister(state, need_str(args, "agent_id")?),
+            "deregister_agent" => {
+                let id = need_str(args, "agent_id")?;
+                let mut reply = act_identity::deregister(state, id);
+                let outcome = opt_str(args, "outcome")
+                    .or_else(|| opt_bool(args, "failed", false).then_some("failed"));
+                if let Some(out_str) = outcome {
+                    let mut rec_pairs =
+                        vec![("agent_id", json::s(id)), ("outcome", json::s(out_str))];
+                    for k in ["conversation_id", "wave_id", "scope_fingerprint", "reason"] {
+                        if let Some(v) = opt_str(args, k) {
+                            rec_pairs.push((k, json::s(v)));
+                        }
+                    }
+                    if let Some(g) = opt_i(args, "generation") {
+                        rec_pairs.push(("generation", json::i(g)));
+                    }
+                    if let Some(sr) = opt_i(args, "surgical_round") {
+                        rec_pairs.push(("surgical_round", json::i(sr)));
+                    }
+                    let rec = crate::ratchet::record_outcome(state, &json::obj(rec_pairs))?;
+                    if let Value::Object(pairs) = &mut reply {
+                        if let Some(resumable) = rec.get("resumable").cloned() {
+                            pairs.push(("resumable".into(), resumable));
+                        }
+                        pairs.push(("outcome".into(), json::s(out_str)));
+                    }
+                }
+                reply
+            }
             "list_agents" => {
                 let active_only = opt_bool(args, "active_only", true);
                 let stale = opt_f(args, "stale_timeout", 600.0);
@@ -464,6 +568,7 @@ impl Engine {
                 };
                 let value = act_view::assess(
                     state,
+                    root_ref,
                     opt_str(args, "suite_path"),
                     opt_str(args, "format").unwrap_or("markdown"),
                     opt_str(args, "graph_agent_id"),
@@ -677,6 +782,11 @@ impl Engine {
             "plan_get" => act_seal::plan_get(state),
             "validate_wave" => act_lock::validate_wave(state, args, root_ref)?,
             "seam_defect" => act_seal::seam_defect(state, args, root_ref)?,
+            "session_outcome" => crate::ratchet::handle_tool(state, args)?,
+            "check_scope_expansion" => {
+                crate::seam_waves::check_scope_expansion(state, args, root_ref)?
+            }
+            "wave_barrier" => crate::wave_barrier::handle_barrier_tool(state, args, root_ref)?,
             other => return Err(validate::unknown_tool(&self.schema, other)),
         })
     }
@@ -1403,6 +1513,15 @@ fn read_only(tool: &str, args: &Value) -> bool {
         "manage_leases" => matches!(
             args.get("action").and_then(Value::as_str),
             Some("leader" | "get")
+        ),
+        "session_outcome" => matches!(
+            args.get("action").and_then(Value::as_str),
+            Some("check_resume" | "check_generation" | "get" | "list")
+        ),
+        "check_scope_expansion" => args.get("apply").and_then(Value::as_bool) != Some(true),
+        "wave_barrier" => matches!(
+            args.get("action").and_then(Value::as_str),
+            None | Some("status")
         ),
         _ => false,
     }

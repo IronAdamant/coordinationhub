@@ -195,6 +195,25 @@ pub fn register(
 ) -> Value {
     let now = util::now();
     let pid = util::pid();
+    if let Some(blocked) = crate::ratchet::blocked_session(state, agent_id) {
+        return json::obj(vec![
+            ("registered", json::b(false)),
+            ("agent_id", json::s(agent_id)),
+            ("reason", json::s("zero_reuse_ratchet")),
+            ("resumable", json::b(false)),
+            ("outcome", json::s(&blocked.outcome)),
+            (
+                "resume_block_reason",
+                json::opt_string(&blocked.resume_block_reason),
+            ),
+            (
+                "error",
+                json::s(blocked.resume_block_reason.unwrap_or_else(|| {
+                    "Zero-Reuse Failed-Agent Ratchet: failed session cannot be resumed".into()
+                })),
+            ),
+        ]);
+    }
     if let Some(existing) = state.agent(agent_id) {
         if existing.status == "active" && existing.pid != pid {
             let mut refused = json::obj(vec![
@@ -559,6 +578,19 @@ fn descendants_status(state: &State, ancestor: &str) -> Value {
 
 pub fn heartbeat(state: &mut State, agent_id: &str) -> Value {
     let now = util::now();
+    if let Some(blocked) = crate::ratchet::blocked_session(state, agent_id) {
+        return json::obj(vec![
+            ("updated", json::b(false)),
+            ("next_heartbeat_in", json::i(HEARTBEAT_INTERVAL)),
+            ("reason", json::s("zero_reuse_ratchet")),
+            ("resumable", json::b(false)),
+            ("outcome", json::s(&blocked.outcome)),
+            (
+                "resume_block_reason",
+                json::opt_string(&blocked.resume_block_reason),
+            ),
+        ]);
+    }
     let status = state.agent(agent_id).map(|agent| agent.status.clone());
     match status.as_deref() {
         Some("active") => beat(state, agent_id, now, false),

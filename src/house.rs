@@ -23,7 +23,12 @@ pub fn spawn(engine: Arc<Mutex<Engine>>) {
     thread::spawn(move || {
         let mut pruned_at: Option<Instant> = None;
         loop {
-            thread::sleep(Duration::from_secs_f64(json::finite(interval).max(1.0)));
+            let sleep_s = if interval.is_finite() {
+                interval.clamp(1.0, 86_400.0)
+            } else {
+                30.0
+            };
+            thread::sleep(Duration::from_secs_f64(sleep_s));
             let Ok(mut engine) = engine.lock() else {
                 return;
             };
@@ -166,7 +171,13 @@ fn needed_events(state: &State) -> HashSet<i64> {
         }
     }
     for event in &state.hub_events {
-        if event.topic == "seam.defect" {
+        if matches!(
+            event.topic.as_str(),
+            "seam.defect"
+                | crate::ratchet::SESSION_TOPIC
+                | crate::wave_barrier::WAVE_BARRIER_TOPIC
+                | crate::wave_barrier::COMMIT_PAUSE_TOPIC
+        ) {
             needed.insert(event.id);
         }
     }

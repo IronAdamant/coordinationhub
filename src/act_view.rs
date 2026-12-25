@@ -62,7 +62,21 @@ pub fn load_spec(
     path: Option<&str>,
 ) -> (Value, Option<Graph>) {
     let target = if let Some(path) = path {
-        let file = PathBuf::from(path);
+        let file = match crate::root_guard::confine_repo_path(project_root, path) {
+            Ok(p) => p,
+            Err(err) => {
+                return (
+                    json::obj(vec![
+                        ("loaded", json::b(false)),
+                        (
+                            "error",
+                            json::s(format!("Coordination spec path rejected: {err}")),
+                        ),
+                    ]),
+                    None,
+                );
+            }
+        };
         if !file.is_file() {
             return (
                 json::obj(vec![
@@ -1012,6 +1026,7 @@ pub fn validate_loaded(graph: Option<&Graph>) -> Value {
 
 pub fn assess(
     state: &mut State,
+    project_root: Option<&Path>,
     suite_path: Option<&str>,
     format: &str,
     graph_agent_id: Option<&str>,
@@ -1019,13 +1034,22 @@ pub fn assess(
 ) -> Value {
     let graph_loaded = graph.is_some();
     let suite = if let Some(path) = suite_path {
-        if !Path::new(path).is_file() {
+        let confined = match crate::root_guard::confine_repo_path(project_root, path) {
+            Ok(p) => p,
+            Err(err) => {
+                return json::obj(vec![(
+                    "error",
+                    json::s(format!("Suite path rejected: {err}")),
+                )]);
+            }
+        };
+        if !confined.is_file() {
             return json::obj(vec![(
                 "error",
                 json::s(format!("Suite file not found: {path}")),
             )]);
         }
-        let text = match read_capped(Path::new(path), MAX_SUITE_BYTES, "assessment suite") {
+        let text = match read_capped(&confined, MAX_SUITE_BYTES, "assessment suite") {
             Err(ReadError::TooBig(err)) => return json::obj(vec![("error", json::s(err))]),
             Err(ReadError::Io(_)) => None,
             Ok(text) => Some(text),

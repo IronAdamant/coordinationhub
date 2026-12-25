@@ -402,6 +402,8 @@ pub struct Store {
     generation: String,
     /// Records in the journal up to `offset`.
     lines: u64,
+    /// Valid applied records in the journal up to `offset` (excludes blank lines).
+    valid_records: u64,
     /// Journal length from which `commit` next prunes and considers
     /// compaction.
     maintain_at: u64,
@@ -458,6 +460,7 @@ impl Store {
             epoch,
             generation: loaded.generation,
             lines: loaded.lines,
+            valid_records: loaded.valid_records,
             maintain_at: compact_min_bytes().unwrap_or(u64::MAX),
             rewrite_due: loaded.repaired,
         };
@@ -570,12 +573,14 @@ impl Store {
             path: &self.path,
             base: self.offset,
             lines_before: self.lines,
+            valid_before: self.valid_records,
             mend: true,
         };
         let result = read_records(&source, &buf, &mut self.state, &mut progress);
         // Keep what was read before a bad line, so it is not applied twice.
         self.offset += progress.bytes;
         self.lines += progress.lines;
+        self.valid_records += progress.valid_records;
         self.rewrite_due |= progress.repaired;
         result?;
         Ok(progress.bytes > 0)
@@ -588,6 +593,7 @@ impl Store {
         self.offset = loaded.offset;
         self.generation = loaded.generation;
         self.lines = loaded.lines;
+        self.valid_records = loaded.valid_records;
         self.rewrite_due |= loaded.repaired;
         Ok(true)
     }
@@ -634,6 +640,7 @@ impl Store {
             }
             self.offset = file.metadata().map_err(|e| e.to_string())?.len();
             self.lines += lines.len() as u64;
+            self.valid_records += lines.len() as u64;
         }
         self.clean = true;
         if self.rewrite_due || (due && self.lines > 2 * (self.rows() + COMPACT_SLACK)) {
@@ -741,6 +748,7 @@ impl Store {
         }
         self.offset = text.len() as u64;
         self.lines = lines.len() as u64 + 1;
+        self.valid_records = lines.len() as u64 + 1;
         self.generation = generation;
         self.rewrite_due = false;
         self.clean = true;
@@ -1429,6 +1437,7 @@ struct Loaded {
     offset: u64,
     generation: String,
     lines: u64,
+    valid_records: u64,
     repaired: bool,
 }
 
@@ -1438,6 +1447,8 @@ struct Loaded {
 struct Progress {
     bytes: u64,
     lines: u64,
+    /// Valid records actually applied via `apply_line` (excludes blank lines).
+    valid_records: u64,
     repaired: bool,
     /// Records that held a number 1.2.0 wrote as `Infinity` or `NaN`.
     repaired_lines: u64,
@@ -1557,6 +1568,7 @@ fn load_journal(path: &Path) -> Result<Loaded, String> {
             offset: 0,
             generation: String::new(),
             lines: 0,
+            valid_records: 0,
             repaired: false,
         });
     }
@@ -1566,6 +1578,7 @@ fn load_journal(path: &Path) -> Result<Loaded, String> {
         path,
         base: 0,
         lines_before: 0,
+        valid_before: 0,
         mend: true,
     };
     read_records(&source, &buf, &mut state, &mut progress)?;
@@ -1574,6 +1587,7 @@ fn load_journal(path: &Path) -> Result<Loaded, String> {
         offset: progress.bytes,
         generation,
         lines: progress.lines,
+        valid_records: progress.valid_records,
         repaired: progress.repaired,
     })
 }
@@ -1585,6 +1599,8 @@ struct Source<'a> {
     base: u64,
     /// Lines of the journal before the buffer.
     lines_before: u64,
+    /// Valid records applied before the buffer (excludes blank lines).
+    valid_before: u64,
     /// True for the store itself. False for `doctor`, which only looks:
     /// what the store would mend is reported in `Progress::tail` instead.
     mend: bool,
@@ -1651,6 +1667,7 @@ fn read_records(
                 progress.repaired |= repaired;
                 progress.repaired_lines += u64::from(repaired);
                 progress.lines += 1;
+                progress.valid_records += 1;
                 if !terminated {
                     progress.bytes = next as u64 + u64::from(source.mend);
                     if !source.mend {
@@ -1663,7 +1680,8 @@ fn read_records(
             }
             Err(err) => {
                 let last = buf[next..].iter().all(u8::is_ascii_whitespace);
-                if !last {
+                let has_prior_valid = source.valid_before > 0 || progress.valid_records > 0;
+                if !last || !has_prior_valid {
                     return Err(bad_line(path, number, &err));
                 }
                 let rest = &buf[pos..];
@@ -1866,6 +1884,7 @@ pub fn check_journal(dir: &Path) -> JournalCheck {
         path: &path,
         base: 0,
         lines_before: 0,
+        valid_before: 0,
         mend: false,
     };
     let mut progress = Progress::default();

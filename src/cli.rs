@@ -14,10 +14,12 @@ pub fn main(argv: &[String]) -> i32 {
     // `ready` is additive too (see MIGRATION.md): one line, always ready.
     if argv.first().map(String::as_str) == Some("ready") {
         let flags = hook_flags(&argv[1..]);
-        let as_json = argv.iter().any(|arg| arg == "--json");
-        return crate::ready::run(
+        let as_json = argv.iter().any(|arg| arg == "--json" || arg == "-j");
+        let allow_home = argv.iter().any(|arg| arg == "--allow-home-root");
+        return crate::ready::run_with_options(
             flags.storage.as_deref(),
             flags.project.as_deref(),
+            allow_home,
             &flags.namespace,
             as_json,
         );
@@ -38,6 +40,15 @@ pub fn main(argv: &[String]) -> i32 {
     }
     if argv.first().map(String::as_str) == Some("seam-defect") {
         return crate::wave_cli::seam_defect_main(&argv[1..]);
+    }
+    if argv.first().map(String::as_str) == Some("session-outcome") {
+        return crate::wave_gov_cli::session_outcome_main(&argv[1..]);
+    }
+    if argv.first().map(String::as_str) == Some("check-scope-expansion") {
+        return crate::wave_gov_cli::check_scope_expansion_main(&argv[1..]);
+    }
+    if argv.first().map(String::as_str) == Some("wave-barrier") {
+        return crate::wave_gov_cli::wave_barrier_main(&argv[1..]);
     }
     let parsed = match crate::argparse::parse(argv) {
         Ok(parsed) => parsed,
@@ -126,21 +137,28 @@ fn hook_flags(args: &[String]) -> Flags {
     };
     let mut index = 0;
     while index < args.len() {
-        let value = args.get(index + 1).cloned();
-        match args[index].as_str() {
-            "--storage-dir" => {
-                flags.storage = value.map(PathBuf::from);
+        let arg = args[index].as_str();
+        let (name, inline) = match arg.split_once('=') {
+            Some((name, val)) if name.starts_with("--") => (name, Some(val.to_string())),
+            _ => (arg, None),
+        };
+        let mut take_val = || -> Option<String> {
+            if let Some(val) = inline.clone() {
+                return Some(val);
+            }
+            let next = args.get(index + 1).cloned();
+            if next.is_some() {
                 index += 1;
             }
-            "--project-root" => {
-                flags.project = value.map(PathBuf::from);
-                index += 1;
-            }
+            next
+        };
+        match name {
+            "--storage-dir" => flags.storage = take_val().map(PathBuf::from),
+            "--project-root" => flags.project = take_val().map(PathBuf::from),
             "--namespace" => {
-                if let Some(value) = value {
+                if let Some(value) = take_val() {
                     flags.namespace = value;
                 }
-                index += 1;
             }
             _ => {}
         }
@@ -279,11 +297,17 @@ fn run_tool_command(command: &str, flags: Flags) -> i32 {
             engine.store.end();
             if needs {
                 let args = json::obj(vec![("agent_id", json::s(id))]);
-                if let Err(err) = engine.call_cli("register_agent", &args) {
-                    eprintln!("Error: {err}");
-                    return 1;
+                match engine.call_cli("register_agent", &args) {
+                    Ok(reg) => {
+                        if reg.get("registered").and_then(Value::as_bool) != Some(false) {
+                            joined = true;
+                        }
+                    }
+                    Err(err) => {
+                        eprintln!("Error: {err}");
+                        return 1;
+                    }
                 }
-                joined = true;
             }
         }
     }
@@ -810,11 +834,19 @@ fn render_agents(value: &Value) {
 }
 
 fn run_init(flags: Flags) -> i32 {
-    let root = flags.project.clone().or_else(|| {
-        crate::util::detect_project_root(
-            &std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        )
-    });
+    if let Some(dir) = flags.storage.as_deref() {
+        if let Err(err) = crate::root_guard::reject_unsafe_file_path(&dir.to_string_lossy()) {
+            eprintln!("Error: {err}");
+            return 1;
+        }
+    }
+    let root = match crate::root_guard::resolve_project_root(flags.project.as_deref(), false) {
+        Ok(root) => root,
+        Err(err) => {
+            eprintln!("Error: {err}");
+            return 1;
+        }
+    };
     let storage = crate::db::resolve_storage(flags.storage.as_deref(), root.as_deref());
     if let Err(err) = std::fs::create_dir_all(&storage) {
         eprintln!("Error: {err}");
@@ -1004,7 +1036,12 @@ fn run_watch(flags: Flags) -> i32 {
             status.get("active_locks").and_then(Value::as_i64).unwrap_or(0),
             status.get("recent_conflicts").and_then(Value::as_i64).unwrap_or(0)
         );
-        std::thread::sleep(std::time::Duration::from_secs_f64(interval.max(0.2)));
+        let sleep_s = if interval.is_finite() {
+            interval.clamp(0.2, 86_400.0)
+        } else {
+            1.0
+        };
+        std::thread::sleep(std::time::Duration::from_secs_f64(sleep_s));
     }
 }
 
@@ -1253,11 +1290,35 @@ fn doctor_checks(storage: &std::path::Path) -> Vec<(String, bool, String)> {
 }
 
 fn run_doctor(flags: Flags) -> i32 {
-    let root = flags.project.clone().or_else(|| {
-        crate::util::detect_project_root(
-            &std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-        )
-    });
+    let emit_root_err = |err: String| -> i32 {
+        if flags.json {
+            let checks = vec![json::obj(vec![
+                ("name", json::s("project_root")),
+                ("ok", json::b(false)),
+                ("message", json::s(&err)),
+            ])];
+            println!(
+                "{}",
+                json::dumps_pretty(&json::obj(vec![
+                    ("checks", json::arr(checks)),
+                    ("all_ok", json::b(false)),
+                    ("error", json::s(&err)),
+                ]))
+            );
+        } else {
+            eprintln!("Error: {err}");
+        }
+        1
+    };
+    if let Some(dir) = flags.storage.as_deref() {
+        if let Err(err) = crate::root_guard::reject_unsafe_file_path(&dir.to_string_lossy()) {
+            return emit_root_err(err);
+        }
+    }
+    let root = match crate::root_guard::resolve_project_root(flags.project.as_deref(), false) {
+        Ok(root) => root,
+        Err(err) => return emit_root_err(err),
+    };
     let storage = crate::db::resolve_storage(flags.storage.as_deref(), root.as_deref());
     let checks = doctor_checks(&storage);
     let all_ok = checks.iter().all(|(_, ok, _)| *ok);

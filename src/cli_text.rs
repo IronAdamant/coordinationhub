@@ -32,7 +32,16 @@ pub fn show(command: &str, value: &Value, pos: &[String], kv: &[(String, String)
                 .get("updated")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            println!("Heartbeat: {id} — updated: {}", py_bool(updated));
+            if !updated && value.get("reason").and_then(Value::as_str) == Some("zero_reuse_ratchet")
+            {
+                let detail = value
+                    .get("resume_block_reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("permanently locked out by Zero-Reuse Failed-Agent Ratchet");
+                eprintln!("Heartbeat refused for {id}: {detail}");
+            } else {
+                println!("Heartbeat: {id} — updated: {}", py_bool(updated));
+            }
         }
         "deregister" => {
             println!("Deregistered: {id}");
@@ -741,6 +750,24 @@ fn py_field(value: &Value, key: &str, missing: &str) -> String {
 
 pub fn exit_code(command: &str, value: &Value) -> i32 {
     match command {
+        "heartbeat" => {
+            if value.get("updated").and_then(Value::as_bool) == Some(false)
+                && value.get("reason").and_then(Value::as_str) == Some("zero_reuse_ratchet")
+            {
+                1
+            } else {
+                0
+            }
+        }
+        "register" => {
+            if value.get("registered").and_then(Value::as_bool) == Some(false)
+                && value.get("reason").and_then(Value::as_str) == Some("zero_reuse_ratchet")
+            {
+                1
+            } else {
+                0
+            }
+        }
         "assign-task" => match value.get("reason").and_then(Value::as_str) {
             Some("already_assigned") => 4,
             Some("task_not_found") => 3,

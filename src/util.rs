@@ -147,7 +147,8 @@ pub fn env_i64(name: &str, default: i64) -> i64 {
 pub fn env_f64(name: &str, default: f64) -> f64 {
     std::env::var(name)
         .ok()
-        .and_then(|v| v.parse().ok())
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| v.is_finite())
         .unwrap_or(default)
 }
 
@@ -577,12 +578,16 @@ impl FileLock {
     }
 }
 
+/// Maximum lock-wait ceiling (1 hour) so extreme env values never panic
+/// `Duration::from_secs_f64` or stall indefinitely.
+const MAX_LOCK_WAIT_S: f64 = 3600.0;
+
 /// How long a call waits for the store's file lock before giving up: 30 s,
-/// or `COORDINATIONHUB_LOCK_WAIT_S`.
+/// or `COORDINATIONHUB_LOCK_WAIT_S` (finite, positive, clamped to 3600 s).
 pub fn lock_wait_s() -> f64 {
     let wait = env_f64("COORDINATIONHUB_LOCK_WAIT_S", 30.0);
-    if wait > 0.0 {
-        wait
+    if wait.is_finite() && wait > 0.0 {
+        wait.min(MAX_LOCK_WAIT_S)
     } else {
         30.0
     }

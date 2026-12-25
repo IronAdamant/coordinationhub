@@ -47,13 +47,43 @@
       }
     },
     "deregister_agent": {
-      "description": "Call when your work is finished. Releases your locks (locks_released counts the ones still held; locks_expired lists those whose TTL had already run out), hands your children to your parent and frees the coordinator lease.",
+      "description": "Call when your work is finished. Releases your locks (locks_released counts the ones still held; locks_expired lists those whose TTL had already run out), hands your children to your parent and frees the coordinator lease. Pass outcome (e.g. failed_critic_p0 or killed) or failed=true to mark the session non-resumable under the Zero-Reuse Failed-Agent Ratchet.",
       "parameters": {
         "type": "object",
         "properties": {
           "agent_id": {
             "type": "string",
             "description": "Agent identifier to deregister"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "Optional terminal session outcome (failed_* or killed marks resumable=false)"
+          },
+          "failed": {
+            "type": "boolean",
+            "description": "Optional shorthand to mark the deregistered session failed and non-resumable"
+          },
+          "conversation_id": {
+            "type": "string",
+            "description": "Optional host conversation ID tied to this session"
+          },
+          "wave_id": {
+            "type": "string",
+            "description": "Optional wave identifier"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Optional generation counter (>= 1)"
+          },
+          "surgical_round": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Optional bounded surgical fix round (>= 0)"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Optional reason recorded with a non-resumable outcome"
           }
         },
         "required": [
@@ -1842,6 +1872,10 @@
                     "type": "string"
                   },
                   "description": "Project-relative path prefixes or globs assigned to this agent; [] means no scope (may write anywhere)"
+                },
+                "role": {
+                  "type": "string",
+                  "description": "Optional role such as prod_writer or test_writer (prod_writer != test_writer enforced)"
                 }
               },
               "required": [
@@ -1849,6 +1883,18 @@
                 "scope"
               ]
             }
+          },
+          "upstream_wave_id": {
+            "type": "string",
+            "description": "Optional Wave K-1 identifier that must be committed (HEAD_ADVANCED or WAVE_CLOSED with commit_sha) before launching Wave K"
+          },
+          "seam_handoff_path": {
+            "type": "string",
+            "description": "Optional .swarmwork/handoffs/<seam>.md path whose top-of-file H2 #L<start>-L<end> index and committed status must verify"
+          },
+          "require_upstream_committed": {
+            "type": "boolean",
+            "description": "Require seam_handoff_path to be tracked and clean in git (default true)"
           }
         }
       }
@@ -1914,6 +1960,213 @@
           "affected_paths"
         ]
       }
+    },
+    "session_outcome": {
+      "description": "Idea 1.10 Zero-Reuse Failed-Agent Ratchet & Generational Recovery: record session outcomes (forcing resumable=false and releasing all locks immediately on failed/killed), check session resumability, or evaluate (wave_id, generation, surgical_round) against the surgical_round <= 2 cap and 3-Question Stagnation Breaker (hard-blocking generation >= 3 with SPLIT / debugger directive).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "record",
+              "check_resume",
+              "check_generation",
+              "get",
+              "list"
+            ],
+            "description": "Operation to perform (default: record)"
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Agent identifier"
+          },
+          "conversation_id": {
+            "type": "string",
+            "description": "Optional host conversation identifier"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "Session outcome (e.g. succeeded, failed_critic_p0, killed)"
+          },
+          "resumable": {
+            "type": "boolean",
+            "description": "Resumability flag (forced false on any failed/killed outcome)"
+          },
+          "wave_id": {
+            "type": "string",
+            "description": "Wave identifier"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Wave generation counter (>= 1; >= 3 hard-blocked on identical scope)"
+          },
+          "surgical_round": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Bounded surgical fix round (capped at <= 2)"
+          },
+          "scope_fingerprint": {
+            "type": "string",
+            "description": "Optional scope fingerprint to identify identical-scope retries"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Optional block or outcome reason"
+          },
+          "disk_state_advanced": {
+            "type": "boolean",
+            "description": "3-Question Stagnation Breaker Q1: did disk state move forward?"
+          },
+          "hypothesis_falsified": {
+            "type": "boolean",
+            "description": "3-Question Stagnation Breaker Q2: was a concrete hypothesis falsified?"
+          },
+          "next_move_structurally_different": {
+            "type": "boolean",
+            "description": "3-Question Stagnation Breaker Q3: is the next move structurally different?"
+          }
+        }
+      }
+    },
+    "check_scope_expansion": {
+      "description": "Idea 1.11 Atomic scope expansion check for NEEDS_SCOPE_EXPANSION relays: under the store lock, classifies requested paths for wave_id as free, colliding (naming owner_wave), or protected (superseded areas, .sigillum/spec-lock.manifest, .git). Pass apply=true to expand wave_id's write_set atomically when free.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "wave_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Requesting wave identifier"
+          },
+          "paths": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            },
+            "description": "Requested owning paths to check for expansion"
+          },
+          "agent_id": {
+            "type": "string",
+            "description": "Optional agent requesting scope expansion"
+          },
+          "protected_paths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional additional protected globs"
+          },
+          "apply": {
+            "type": "boolean",
+            "description": "Atomically add paths to wave_id write_set when status is free (default false)"
+          }
+        },
+        "required": [
+          "wave_id",
+          "paths"
+        ]
+      }
+    },
+    "wave_barrier": {
+      "description": "Idea 1.12 2-Phase Atomic Stage 4 KEEP Curation Barrier: manages OPEN -> WAVE_VERIFIED -> HEAD_ADVANCED -> WAVE_CLOSED wave transitions, refuses mutating Wave K+1 while Wave K is WAVE_VERIFIED (uncommitted), records verified commit_sha, and holds a repo-wide commit-pause lock on Phase 1 signing failure/timeout until HEAD advances or operator explicitly aborts/unstages.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "open",
+              "launch",
+              "mark_verified",
+              "commit_pause",
+              "advance_head",
+              "close",
+              "abort_pause",
+              "status"
+            ],
+            "description": "Barrier action (default: status)"
+          },
+          "wave_id": {
+            "type": "string",
+            "description": "Wave identifier"
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Member agent IDs belonging to this wave"
+          },
+          "write_set": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Project-relative write_set globs for this wave"
+          },
+          "upstream_wave_id": {
+            "type": "string",
+            "description": "Optional Wave K-1 prerequisite that must be committed first"
+          },
+          "seam_handoff_path": {
+            "type": "string",
+            "description": "Optional self-indexed seam handoff markdown path"
+          },
+          "require_upstream_committed": {
+            "type": "boolean",
+            "description": "Require seam_handoff_path to be tracked and clean in git (default true)"
+          },
+          "commit_sha": {
+            "type": "string",
+            "description": "40- or 64-hex commit SHA verifying HEAD advanced"
+          },
+          "expected_head": {
+            "type": "string",
+            "description": "Pre-commit HEAD SHA recorded during commit_pause"
+          },
+          "commit_msg_file": {
+            "type": "string",
+            "description": "Preserved commit message file path during commit_pause"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Reason for commit_pause or abort_pause"
+          },
+          "operator_confirmed": {
+            "type": "boolean",
+            "description": "Required explicit operator confirmation for abort_pause"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Wave generation counter (>= 1)"
+          },
+          "surgical_round": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Wave surgical round (>= 0, <= 2)"
+          },
+          "scope_fingerprint": {
+            "type": "string",
+            "description": "Optional scope fingerprint for stagnation checks"
+          },
+          "disk_state_advanced": {
+            "type": "boolean",
+            "description": "3-Question Stagnation Breaker Q1"
+          },
+          "hypothesis_falsified": {
+            "type": "boolean",
+            "description": "3-Question Stagnation Breaker Q2"
+          },
+          "next_move_structurally_different": {
+            "type": "boolean",
+            "description": "3-Question Stagnation Breaker Q3"
+          }
+        }
+      }
     }
   },
   "dispatch": {
@@ -1935,7 +2188,14 @@
     "deregister_agent": {
       "method": "deregister_agent",
       "args": [
-        "agent_id"
+        "agent_id",
+        "outcome",
+        "failed",
+        "conversation_id",
+        "wave_id",
+        "generation",
+        "surgical_round",
+        "reason"
       ]
     },
     "list_agents": {
@@ -2425,7 +2685,10 @@
     "validate_wave": {
       "method": "validate_wave",
       "args": [
-        "agents"
+        "agents",
+        "upstream_wave_id",
+        "seam_handoff_path",
+        "require_upstream_committed"
       ]
     },
     "seam_defect": {
@@ -2439,6 +2702,57 @@
         "proposed_contract_delta",
         "affected_paths",
         "reopen_count"
+      ]
+    },
+    "session_outcome": {
+      "method": "session_outcome",
+      "args": [
+        "action",
+        "agent_id",
+        "conversation_id",
+        "outcome",
+        "resumable",
+        "wave_id",
+        "generation",
+        "surgical_round",
+        "scope_fingerprint",
+        "reason",
+        "disk_state_advanced",
+        "hypothesis_falsified",
+        "next_move_structurally_different"
+      ]
+    },
+    "check_scope_expansion": {
+      "method": "check_scope_expansion",
+      "args": [
+        "wave_id",
+        "paths",
+        "agent_id",
+        "protected_paths",
+        "apply"
+      ]
+    },
+    "wave_barrier": {
+      "method": "wave_barrier",
+      "args": [
+        "action",
+        "wave_id",
+        "agents",
+        "write_set",
+        "upstream_wave_id",
+        "seam_handoff_path",
+        "require_upstream_committed",
+        "commit_sha",
+        "expected_head",
+        "commit_msg_file",
+        "reason",
+        "operator_confirmed",
+        "generation",
+        "surgical_round",
+        "scope_fingerprint",
+        "disk_state_advanced",
+        "hypothesis_falsified",
+        "next_move_structurally_different"
       ]
     }
   }

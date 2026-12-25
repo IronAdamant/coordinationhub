@@ -25,6 +25,36 @@ use std::path::Path;
 /// a live lock of another agent or a declared agent scope violation denies
 /// too, even without prior `acquire_lock`.
 pub fn decide(state: &State, norm: &str, agent: &str, worktree: Option<&str>) -> Value {
+    if let Some(blocked) = crate::ratchet::blocked_session(state, agent) {
+        let reason = blocked.resume_block_reason.unwrap_or_else(|| {
+            format!(
+                "agent {agent:?} is permanently locked out by Zero-Reuse Failed-Agent Ratchet (outcome={}); spawn a fresh worker",
+                blocked.outcome
+            )
+        });
+        return json::obj(vec![
+            ("allow", json::b(false)),
+            ("error", json::s("zero_reuse_ratchet")),
+            ("reason", json::s(reason)),
+            ("directive", json::s("SPAWN_FRESH_WORKER")),
+        ]);
+    }
+    if let Some(barrier) = crate::wave_barrier::lock_barrier_refusal(state, agent) {
+        let reason = barrier
+            .get("reason")
+            .and_then(Value::as_str)
+            .unwrap_or("blocked by wave curation barrier")
+            .to_string();
+        let err = barrier
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("wave_barrier");
+        return json::obj(vec![
+            ("allow", json::b(false)),
+            ("error", json::s(err)),
+            ("reason", json::s(reason)),
+        ]);
+    }
     let area = act_seal::superseded_for(state, norm);
     let held = act_lock::write_blockers(state, norm, agent, worktree);
     let project_root = worktree.map(Path::new);
@@ -73,6 +103,7 @@ pub struct Args {
     pub path: String,
     pub agent: String,
     pub json: bool,
+    pub allow_home_root: bool,
     pub storage: Option<std::path::PathBuf>,
     pub project: Option<std::path::PathBuf>,
 }
@@ -101,6 +132,7 @@ pub fn parse(args: &[String]) -> Result<Option<Args>, String> {
         match name {
             "-h" | "--help" => return Ok(None),
             "-j" | "--json" => out.json = true,
+            "--allow-home-root" => out.allow_home_root = true,
             "--agent-id" => agent = Some(value("--agent-id")?),
             "--storage-dir" => out.storage = Some(value("--storage-dir")?.into()),
             "--project-root" => out.project = Some(value("--project-root")?.into()),
@@ -138,9 +170,10 @@ pub fn parse(args: &[String]) -> Result<Option<Args>, String> {
 /// Entry from `cli::main` with the arguments after `gate`.
 pub fn main(args: &[String]) -> i32 {
     match parse(args) {
-        Ok(Some(args)) => run(
+        Ok(Some(args)) => run_with_home(
             args.storage.as_deref(),
             args.project.as_deref(),
+            args.allow_home_root,
             &args.path,
             &args.agent,
             args.json,
@@ -164,7 +197,24 @@ pub fn run(
     agent: &str,
     as_json: bool,
 ) -> i32 {
-    let detected = detect_root(project_root);
+    run_with_home(storage_dir, project_root, false, path, agent, as_json)
+}
+
+pub fn run_with_home(
+    storage_dir: Option<&Path>,
+    project_root: Option<&Path>,
+    allow_home_root: bool,
+    path: &str,
+    agent: &str,
+    as_json: bool,
+) -> i32 {
+    let detected = match crate::root_guard::resolve_project_root(project_root, allow_home_root) {
+        Ok(root) => root,
+        Err(err) => {
+            eprintln!("Error: {err}");
+            return 2;
+        }
+    };
     let norm = util::normalize_path(path, detected.as_deref());
     let worktree = detected.as_deref().map(util::path_str);
     let value = match read_state_for(storage_dir, detected.as_deref()) {
@@ -196,20 +246,14 @@ pub fn run(
     }
 }
 
-/// Resolves `--project-root` (or auto-detects `.git` from CWD) once.
-pub(crate) fn detect_root(project_root: Option<&Path>) -> Option<std::path::PathBuf> {
-    project_root.map(util::soft_resolve).or_else(|| {
-        util::detect_project_root(&std::env::current_dir().unwrap_or_else(|_| ".".into()))
-    })
-}
-
 /// The store's state as it is, read without writing anything, or None when
 /// there is no journal yet. `Err` is the line to print before exit 2.
-pub(crate) fn read_state(
+pub(crate) fn read_state_with_home(
     storage_dir: Option<&Path>,
     project_root: Option<&Path>,
+    allow_home_root: bool,
 ) -> Result<Option<State>, String> {
-    let detected = detect_root(project_root);
+    let detected = crate::root_guard::resolve_project_root(project_root, allow_home_root)?;
     read_state_for(storage_dir, detected.as_deref())
 }
 
@@ -280,6 +324,7 @@ pub fn plan_text(plan: &Value) -> String {
 /// read-only. Exit 0, or 2 on bad arguments or an unreadable store.
 pub fn plan_main(args: &[String]) -> i32 {
     let mut as_json = false;
+    let mut allow_home = false;
     let mut storage: Option<std::path::PathBuf> = None;
     let mut project: Option<std::path::PathBuf> = None;
     let mut index = 0;
@@ -310,6 +355,7 @@ pub fn plan_main(args: &[String]) -> i32 {
                 return 0;
             }
             "-j" | "--json" => as_json = true,
+            "--allow-home-root" => allow_home = true,
             "--storage-dir" => storage = value.map(Into::into),
             "--project-root" => project = value.map(Into::into),
             "--namespace" => {}
@@ -322,7 +368,7 @@ pub fn plan_main(args: &[String]) -> i32 {
         }
         index += 1;
     }
-    let state = match read_state(storage.as_deref(), project.as_deref()) {
+    let state = match read_state_with_home(storage.as_deref(), project.as_deref(), allow_home) {
         Ok(state) => state.unwrap_or_default(),
         Err(err) => {
             eprintln!("Error: {err}");
@@ -374,6 +420,7 @@ pub fn seals_text(reply: &Value) -> String {
 #[derive(Debug, Default)]
 pub struct SealsArgs {
     pub json: bool,
+    pub allow_home_root: bool,
     pub filters: Vec<(&'static str, Value)>,
     pub storage: Option<std::path::PathBuf>,
     pub project: Option<std::path::PathBuf>,
@@ -405,6 +452,7 @@ pub fn seals_parse(args: &[String]) -> Result<Option<SealsArgs>, String> {
         match name {
             "-h" | "--help" => return Ok(None),
             "-j" | "--json" => out.json = true,
+            "--allow-home-root" => out.allow_home_root = true,
             "--owner" => set("owner", json::s(value("--owner")?)),
             "--prefix" => set("prefix", json::s(value("--prefix")?)),
             "--state" => {
@@ -454,7 +502,11 @@ pub fn seals_main(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let state = match read_state(args.storage.as_deref(), args.project.as_deref()) {
+    let state = match read_state_with_home(
+        args.storage.as_deref(),
+        args.project.as_deref(),
+        args.allow_home_root,
+    ) {
         Ok(state) => state.unwrap_or_default(),
         Err(err) => {
             eprintln!("Error: {err}");

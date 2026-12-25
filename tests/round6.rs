@@ -205,6 +205,10 @@ fn ready_is_always_ready_and_counts_what_the_hub_holds() {
     assert_eq!(empty.code, 0, "{}", empty.stderr);
     let got = json::parse(empty.stdout.trim()).unwrap();
     assert_eq!(got.get("ready"), Some(&Value::Bool(true)));
+    assert_eq!(
+        got.get("health").and_then(Value::as_str),
+        Some("READY_EMPTY")
+    );
     assert_eq!(got.get("state").and_then(Value::as_str), Some("missing"));
     assert_eq!(empty.stdout.trim().lines().count(), 1);
     {
@@ -227,6 +231,7 @@ fn ready_is_always_ready_and_counts_what_the_hub_holds() {
     let out = hub.run(&["ready", "--json"]);
     let got = json::parse(out.stdout.trim()).unwrap();
     assert_eq!(got.get("ready"), Some(&Value::Bool(true)));
+    assert_eq!(got.get("health").and_then(Value::as_str), Some("READY"));
     assert_eq!(got.get("state").and_then(Value::as_str), Some("ready"));
     assert_eq!(got.get("tool").and_then(Value::as_str), Some("hub"));
     assert_eq!(
@@ -234,7 +239,11 @@ fn ready_is_always_ready_and_counts_what_the_hub_holds() {
         Some("3 agents, 1 quiet for 42 min, 0 locks, 2 hand-backs waiting")
     );
     assert_eq!(got.get("fix"), Some(&Value::Null));
-    assert!(out.stdout.trim().len() < 400);
+    assert!(
+        out.stdout.trim().len() < 512,
+        "len={}",
+        out.stdout.trim().len()
+    );
     let text = hub.run(&["ready"]);
     assert_eq!(
         text.stdout.trim(),
@@ -336,7 +345,7 @@ fn exactly_the_pure_readers_carry_read_only_hint() {
         .get("tools")
         .and_then(Value::as_array)
         .unwrap();
-    assert_eq!(tools.len(), 64);
+    assert_eq!(tools.len(), 67);
     let mut marked: Vec<String> = Vec::new();
     for tool in tools {
         let name = tool

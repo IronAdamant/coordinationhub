@@ -555,8 +555,8 @@ fn an_oversized_frame_is_refused() {
     // Bytes that are not UTF-8 are a parse error, not the end of the server.
     s.send_bytes(b"{\"jsonrpc\":\"2.0\",\"id\":45,\"method\":\"\xff\"}\n");
     assert_eq!(rpc_error(&s.recv()).0, -32700);
-    // A length no machine has is answered at once (1.2.0 tried to allocate
-    // it), and the server is still there.
+    // A length beyond MAX_SKIP_BODY is answered at once with -32600 and closes
+    // the desynchronized stream so unread bytes cannot be smuggled (CH-P2-3).
     s.send_bytes(b"Content-Length: 99999999999\r\n\r\n");
     let (code, message) = rpc_error(&s.recv());
     assert_eq!(code, -32600);
@@ -564,7 +564,6 @@ fn an_oversized_frame_is_refused() {
         message.contains("Content-Length 99999999999") && message.contains("1000000"),
         "{message}"
     );
-    assert!(s.alive());
 }
 
 // ---------------------------------------------------------------- A10
@@ -1429,7 +1428,7 @@ fn an_idle_process_reloads_after_another_process_compacts() {
         "a released lock survived: {}",
         json::dumps(&locks)
     );
-    let tasks = idle.ok("query_tasks", r#"{"query_type":"all"}"#);
+    let tasks = idle.ok("query_tasks", r#"{"query_type":"all","verbose":true}"#);
     assert_eq!(
         tasks
             .get("tasks")
@@ -1469,7 +1468,7 @@ fn an_idle_process_reloads_after_another_process_compacts() {
     for round in 0..300 {
         busy.ok("heartbeat", r#"{"agent_id":"busy"}"#);
         if round % 50 == 0 {
-            let tasks = idle.ok("query_tasks", r#"{"query_type":"all"}"#);
+            let tasks = idle.ok("query_tasks", r#"{"query_type":"all","verbose":true}"#);
             assert_eq!(
                 tasks
                     .get("tasks")
@@ -1515,7 +1514,11 @@ fn a_second_engine_in_the_same_process_reloads_after_compaction() {
         "a snapshot is one record per row, the ids and the generation line"
     );
     assert!(journal_text(&hub).starts_with(GENERATION));
-    let tasks = call(&mut second, "query_tasks", r#"{"query_type":"all"}"#);
+    let tasks = call(
+        &mut second,
+        "query_tasks",
+        r#"{"query_type":"all","verbose":true}"#,
+    );
     assert_eq!(
         tasks
             .get("tasks")
@@ -1534,7 +1537,11 @@ fn a_second_engine_in_the_same_process_reloads_after_compaction() {
         "create_task",
         r#"{"task_id":"late","parent_agent_id":"a","description":"after two compactions"}"#,
     );
-    let tasks = call(&mut first, "query_tasks", r#"{"query_type":"all"}"#);
+    let tasks = call(
+        &mut first,
+        "query_tasks",
+        r#"{"query_type":"all","verbose":true}"#,
+    );
     assert_eq!(
         tasks
             .get("tasks")

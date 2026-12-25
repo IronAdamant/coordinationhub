@@ -44,12 +44,15 @@ fn take_val(
 }
 
 fn parse_agent_spec(raw: &str) -> Result<Value, String> {
-    let Some((agent, globs)) = raw.split_once('=') else {
+    let Some((lhs, globs)) = raw.split_once('=') else {
         return Err(format!(
-            "--agent {raw:?} must be AGENT=GLOB[,GLOB...] (missing '=')"
+            "--agent {raw:?} must be AGENT[:ROLE]=GLOB[,GLOB...] (missing '=')"
         ));
     };
-    let agent = agent.trim();
+    let (agent, role) = match lhs.split_once(':') {
+        Some((a, r)) => (a.trim(), Some(r.trim()).filter(|s| !s.is_empty())),
+        None => (lhs.trim(), None),
+    };
     if agent.is_empty() {
         return Err(format!("--agent {raw:?}: agent_id is empty"));
     }
@@ -64,10 +67,11 @@ fn parse_agent_spec(raw: &str) -> Result<Value, String> {
             "--agent {raw:?}: at least one scope glob is required"
         ));
     }
-    Ok(json::obj(vec![
-        ("agent_id", json::s(agent)),
-        ("scope", json::arr(scope)),
-    ]))
+    let mut pairs = vec![("agent_id", json::s(agent)), ("scope", json::arr(scope))];
+    if let Some(r) = role {
+        pairs.push(("role", json::s(r)));
+    }
+    Ok(json::obj(pairs))
 }
 
 fn parse_wave_json(raw: &str) -> Result<Vec<Value>, String> {
@@ -88,8 +92,11 @@ fn parse_wave_json(raw: &str) -> Result<Vec<Value>, String> {
 /// Entry for `coordinationhub validate-wave`.
 pub fn validate_wave_main(args: &[String]) -> i32 {
     let mut as_json = false;
+    let mut allow_home = false;
     let mut storage: Option<PathBuf> = None;
     let mut project: Option<PathBuf> = None;
+    let mut upstream_wave: Option<String> = None;
+    let mut seam_handoff: Option<String> = None;
     let mut candidates: Vec<Value> = Vec::new();
     let mut explicit = false;
     let mut index = 0;
@@ -101,6 +108,15 @@ pub fn validate_wave_main(args: &[String]) -> i32 {
                 return 0;
             }
             "-j" | "--json" => as_json = true,
+            "--allow-home-root" => allow_home = true,
+            "--upstream-wave" => match take_val(args, &mut index, inline, "--upstream-wave") {
+                Ok(v) => upstream_wave = Some(v),
+                Err(err) => return fail_wave(&err),
+            },
+            "--seam-handoff" => match take_val(args, &mut index, inline, "--seam-handoff") {
+                Ok(v) => seam_handoff = Some(v),
+                Err(err) => return fail_wave(&err),
+            },
             "--agent" => match take_val(args, &mut index, inline, "--agent")
                 .and_then(|v| parse_agent_spec(&v))
             {
@@ -108,20 +124,12 @@ pub fn validate_wave_main(args: &[String]) -> i32 {
                     explicit = true;
                     candidates.push(entry);
                 }
-                Err(err) => {
-                    eprintln!("{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}");
-                    return 2;
-                }
+                Err(err) => return fail_wave(&err),
             },
             "--spec" => {
                 let path = match take_val(args, &mut index, inline, "--spec") {
                     Ok(v) => v,
-                    Err(err) => {
-                        eprintln!(
-                            "{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}"
-                        );
-                        return 2;
-                    }
+                    Err(err) => return fail_wave(&err),
                 };
                 let text = if path == "-" {
                     let mut buf = String::new();
@@ -133,7 +141,11 @@ pub fn validate_wave_main(args: &[String]) -> i32 {
                         }
                     }
                 } else {
-                    match std::fs::read_to_string(&path) {
+                    match crate::root_guard::read_text_file_safe(
+                        &path,
+                        4 * 1024 * 1024,
+                        "wave spec",
+                    ) {
                         Ok(text) => text,
                         Err(err) => {
                             eprintln!("Error: cannot read {path}: {err}");
@@ -146,73 +158,82 @@ pub fn validate_wave_main(args: &[String]) -> i32 {
                         explicit = true;
                         candidates.extend(items);
                     }
-                    Err(err) => {
-                        eprintln!(
-                            "{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}"
-                        );
-                        return 2;
-                    }
+                    Err(err) => return fail_wave(&err),
                 }
             }
             "--spec-json" => {
                 let raw = match take_val(args, &mut index, inline, "--spec-json") {
                     Ok(v) => v,
-                    Err(err) => {
-                        eprintln!(
-                            "{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}"
-                        );
-                        return 2;
-                    }
+                    Err(err) => return fail_wave(&err),
                 };
                 match parse_wave_json(&raw) {
                     Ok(items) => {
                         explicit = true;
                         candidates.extend(items);
                     }
-                    Err(err) => {
-                        eprintln!(
-                            "{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}"
-                        );
-                        return 2;
-                    }
+                    Err(err) => return fail_wave(&err),
                 }
             }
             "--storage-dir" => match take_val(args, &mut index, inline, "--storage-dir") {
                 Ok(v) => storage = Some(v.into()),
-                Err(err) => {
-                    eprintln!("{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}");
-                    return 2;
-                }
+                Err(err) => return fail_wave(&err),
             },
             "--project-root" => match take_val(args, &mut index, inline, "--project-root") {
                 Ok(v) => project = Some(v.into()),
-                Err(err) => {
-                    eprintln!("{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}");
-                    return 2;
-                }
+                Err(err) => return fail_wave(&err),
             },
             "--namespace" => {
                 if let Err(err) = take_val(args, &mut index, inline, "--namespace") {
-                    eprintln!("{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}");
-                    return 2;
+                    return fail_wave(&err);
                 }
             }
-            other => {
-                eprintln!(
-                    "{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: unexpected argument {other:?}"
-                );
-                return 2;
-            }
+            other => return fail_wave(&format!("unexpected argument {other:?}")),
         }
         index += 1;
     }
 
-    let detected = gate::detect_root(project.as_deref());
+    let detected = match crate::root_guard::resolve_project_root(project.as_deref(), allow_home) {
+        Ok(root) => root,
+        Err(err) => {
+            eprintln!("Error: {err}");
+            return 2;
+        }
+    };
+    let mut extra_pairs: Vec<(&'static str, Value)> = Vec::new();
+    if let Some(u) = &upstream_wave {
+        extra_pairs.push(("upstream_wave_id", json::s(u)));
+    }
+    if let Some(s) = &seam_handoff {
+        extra_pairs.push(("seam_handoff_path", json::s(s)));
+    }
     let reply = if explicit {
-        let payload = json::obj(vec![("agents", json::arr(candidates))]);
+        extra_pairs.push(("agents", json::arr(candidates)));
+        let payload = json::obj(extra_pairs);
+        let state_opt = if upstream_wave.is_some() {
+            let st_dir = crate::db::resolve_storage(storage.as_deref(), detected.as_deref());
+            match gate::read_state_for(Some(&st_dir), detected.as_deref()) {
+                Ok(st) => st,
+                Err(err) => {
+                    eprintln!("Error: {err}");
+                    return 2;
+                }
+            }
+        } else {
+            None
+        };
         match act_lock::wave_members_from_args(&payload) {
             Ok(members) => {
-                act_lock::wave_verdict(&members.unwrap_or_default(), detected.as_deref(), None)
+                let members = members.unwrap_or_default();
+                let roles = act_lock::wave_roles_from_args(&payload);
+                let base = act_lock::wave_verdict(&members, detected.as_deref(), None);
+                act_lock::attach_wave_governance(
+                    base,
+                    &members,
+                    &roles,
+                    state_opt.as_ref(),
+                    &payload,
+                    detected.as_deref(),
+                )
             }
             Err(err) => {
                 eprintln!("{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}");
@@ -220,18 +241,28 @@ pub fn validate_wave_main(args: &[String]) -> i32 {
             }
         }
     } else {
+        let payload = json::obj(extra_pairs);
         let storage = crate::db::resolve_storage(storage.as_deref(), detected.as_deref());
         match gate::read_state_for(Some(&storage), detected.as_deref()) {
             Ok(Some(state)) => {
                 let members = act_lock::wave_members_from_state(&state);
+                let roles = act_lock::wave_roles_from_state(&state);
                 if let Err(err) = act_lock::check_wave_size(&members) {
                     eprintln!("{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}");
                     return 2;
                 }
-                act_lock::wave_verdict(
+                let base = act_lock::wave_verdict(
                     &members,
                     detected.as_deref(),
                     Some(act_lock::NO_ACTIVE_AGENTS),
+                );
+                act_lock::attach_wave_governance(
+                    base,
+                    &members,
+                    &roles,
+                    Some(&state),
+                    &payload,
+                    detected.as_deref(),
                 )
             }
             Ok(None) => {
@@ -293,6 +324,7 @@ pub fn validate_wave_main(args: &[String]) -> i32 {
 /// Entry for `coordinationhub seam-defect`.
 pub fn seam_defect_main(args: &[String]) -> i32 {
     let mut as_json = false;
+    let mut allow_home = false;
     let mut storage: Option<PathBuf> = None;
     let mut project: Option<PathBuf> = None;
     let mut namespace = "hub".to_string();
@@ -314,6 +346,7 @@ pub fn seam_defect_main(args: &[String]) -> i32 {
                 return 0;
             }
             "-j" | "--json" => as_json = true,
+            "--allow-home-root" => allow_home = true,
             "--seam-id" => match take_val(args, &mut index, inline, "--seam-id") {
                 Ok(v) => seam_id = Some(v),
                 Err(err) => return fail_seam(&err),
@@ -412,7 +445,12 @@ pub fn seam_defect_main(args: &[String]) -> i32 {
     }
     let payload = json::obj(pairs);
 
-    let mut engine = match Engine::open(storage.as_deref(), project.as_deref(), &namespace) {
+    let mut engine = match Engine::open_with_options(
+        storage.as_deref(),
+        project.as_deref(),
+        allow_home,
+        &namespace,
+    ) {
         Ok(engine) => engine,
         Err(err) => {
             eprintln!("Error: {err}");
@@ -443,6 +481,11 @@ pub fn seam_defect_main(args: &[String]) -> i32 {
     } else {
         1
     }
+}
+
+fn fail_wave(err: &str) -> i32 {
+    eprintln!("{VALIDATE_WAVE_USAGE}\ncoordinationhub validate-wave: error: {err}");
+    2
 }
 
 fn fail_seam(err: &str) -> i32 {

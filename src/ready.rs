@@ -8,7 +8,9 @@ use crate::db::{self, State};
 use crate::groups::{EnvSwitches, Surface, GROUPS};
 use crate::json::{self, Value};
 use crate::names;
+use crate::root_guard;
 use crate::util;
+use crate::velum::health::HealthState;
 use std::path::{Path, PathBuf};
 
 /// CLI commands that work whatever the MCP tool groups say (groups shape
@@ -19,6 +21,9 @@ pub const COMMANDS: &[&str] = &[
     "seals",
     "validate-wave",
     "seam-defect",
+    "session-outcome",
+    "check-scope-expansion",
+    "wave-barrier",
     "ready",
     "hook",
 ];
@@ -149,11 +154,33 @@ fn plural(count: i64) -> &'static str {
     }
 }
 
+fn state_has_records(state: &State) -> bool {
+    !(state.agents.is_empty()
+        && state.locks.is_empty()
+        && state.tasks.is_empty()
+        && state.handoffs.is_empty()
+        && state.seals.is_empty()
+        && state.messages.is_empty()
+        && state.claims.is_empty()
+        && state.hub_events.is_empty())
+}
+
 /// The readiness object. `storage` is where the journal is (or would be).
+/// Emits unambiguous 5-state `health` (`READY_EMPTY | READY | ERROR`) from
+/// `velum::health::HealthState` alongside `ready` and `state`.
 pub fn report(storage: &Path, state: Option<&State>) -> Value {
-    let (state_name, text, fix) = match state {
-        Some(state) => ("ready", summary(state), Value::Null),
+    let (health, state_name, text, fix) = match state {
+        Some(state) if state_has_records(state) => {
+            (HealthState::Ready, "ready", summary(state), Value::Null)
+        }
+        Some(state) => (
+            HealthState::ReadyEmpty,
+            "ready",
+            summary(state),
+            Value::Null,
+        ),
         None => (
+            HealthState::ReadyEmpty,
             "missing",
             "no store yet; the first register_agent creates it".to_string(),
             Value::Null,
@@ -163,7 +190,8 @@ pub fn report(storage: &Path, state: Option<&State>) -> Value {
     json::obj(vec![
         ("tool", json::s("hub")),
         ("version", json::s(crate::VERSION)),
-        ("ready", json::b(true)),
+        ("ready", json::b(health.is_ready())),
+        ("health", json::s(health.as_str())),
         ("state", json::s(state_name)),
         ("summary", json::s(names::prefixed(&text, &names::prefix()))),
         ("fix", fix),
@@ -171,19 +199,60 @@ pub fn report(storage: &Path, state: Option<&State>) -> Value {
 }
 
 /// Runs `ready`: prints one line and returns the exit code (0 even when the
-/// store does not exist yet; 1 only when the store cannot be read).
+/// store does not exist yet; 1 when the store cannot be read, env switches
+/// are invalid, or `$HOME`/filesystem root is refused).
 pub fn run(
     storage_dir: Option<&Path>,
     project_root: Option<&Path>,
     namespace: &str,
     as_json: bool,
 ) -> i32 {
-    let detected = project_root.map(util::soft_resolve).or_else(|| {
-        util::detect_project_root(&std::env::current_dir().unwrap_or_else(|_| ".".into()))
-    });
+    run_with_options(storage_dir, project_root, false, namespace, as_json)
+}
+
+pub fn run_with_options(
+    storage_dir: Option<&Path>,
+    project_root: Option<&Path>,
+    allow_home_root: bool,
+    namespace: &str,
+    as_json: bool,
+) -> i32 {
+    let env_root = std::env::var("COORDINATIONHUB_PROJECT_ROOT")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let effective_root = project_root.or(env_root.as_deref());
+    let detected = match root_guard::resolve_project_root(effective_root, allow_home_root) {
+        Ok(root) => root,
+        Err(err) => {
+            let err_obj = json::obj(vec![
+                ("tool", json::s("hub")),
+                ("version", json::s(crate::VERSION)),
+                ("ready", json::b(false)),
+                ("health", json::s(HealthState::Error.as_str())),
+                ("state", json::s("error")),
+                ("summary", json::s(&err)),
+                (
+                    "fix",
+                    json::s("pass a git repository --project-root or --allow-home-root"),
+                ),
+            ]);
+            if as_json {
+                println!("{}", json::dumps_tight(&err_obj));
+            } else {
+                eprintln!("not ready: {err}");
+            }
+            return 1;
+        }
+    };
     let storage = db::resolve_storage(storage_dir, detected.as_deref());
     let mut value = if storage.join("coordination.jsonl").exists() {
-        match crate::Engine::open(storage_dir, project_root, namespace) {
+        match crate::Engine::open_with_options(
+            storage_dir,
+            detected.as_deref(),
+            allow_home_root,
+            namespace,
+        ) {
             Ok(mut engine) => {
                 let _ = engine.store.begin();
                 let value = report(&storage, Some(&engine.store.state));
@@ -191,14 +260,30 @@ pub fn run(
                 value
             }
             Err(err) => {
-                eprintln!("Error: {err}");
+                let err_obj = json::obj(vec![
+                    ("tool", json::s("hub")),
+                    ("version", json::s(crate::VERSION)),
+                    ("ready", json::b(false)),
+                    ("health", json::s(HealthState::Error.as_str())),
+                    ("state", json::s("error")),
+                    ("summary", json::s(&err)),
+                    (
+                        "fix",
+                        json::s("run coordinationhub doctor to inspect the store"),
+                    ),
+                ]);
+                if as_json {
+                    println!("{}", json::dumps_tight(&err_obj));
+                } else {
+                    eprintln!("Error: {err}");
+                }
                 return 1;
             }
         }
     } else {
         report(&storage, None)
     };
-    let config_path = crate::mcp::config_path(&surface_root(project_root));
+    let config_path = crate::mcp::config_path(&surface_root(detected.as_deref()));
     let config_file = config_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -212,6 +297,8 @@ pub fn run(
             for (k, v) in pairs.iter_mut() {
                 if k == "ready" {
                     *v = json::b(false);
+                } else if k == "health" {
+                    *v = json::s(HealthState::Error.as_str());
                 } else if k == "state" {
                     *v = json::s("error");
                 } else if k == "fix" {

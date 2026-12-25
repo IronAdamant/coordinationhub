@@ -179,26 +179,19 @@ fn root_only(state: &State, tool: &str, agent: &str) -> Result<(), String> {
 // Files
 // ------------------------------------------------------------------
 
-/// The file a `file:` reference names: absolute as given, else under the
-/// project root (or the working directory without one).
-fn file_path(reference: &str, root: Option<&Path>) -> PathBuf {
-    let path = Path::new(reference);
-    if path.is_absolute() {
-        return path.to_path_buf();
-    }
-    match root {
-        Some(root) => root.join(reference),
-        None => std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join(reference),
-    }
+/// Maximum file size hashed by `seal_put` / `seal_check` (16 MiB).
+const MAX_SEAL_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Resolves a `file:` reference strictly inside `project_root`, rejecting
+/// outside paths, `..`, Windows device paths (`\\?\CON`, `\\.\NUL`), and ADS.
+fn file_path_confined(reference: &str, root: Option<&Path>) -> Result<PathBuf, String> {
+    crate::root_guard::confine_repo_path(root, reference)
 }
 
 /// The current stamp of a `file:` reference under `scheme`.
 fn file_stamp(reference: &str, scheme: Scheme, root: Option<&Path>) -> Result<Stamp, String> {
-    let path = file_path(reference, root);
-    let bytes =
-        std::fs::read(&path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let path = file_path_confined(reference, root)?;
+    let bytes = crate::root_guard::read_file_capped(&path, MAX_SEAL_FILE_BYTES, "seal file")?;
     hash(&bytes, scheme).map_err(|err| format!("{}: {err}", path.display()))
 }
 
@@ -209,9 +202,8 @@ fn file_matches(
     stamp: &Stamp,
     root: Option<&Path>,
 ) -> Result<(bool, Stamp), String> {
-    let path = file_path(reference, root);
-    let bytes =
-        std::fs::read(&path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let path = file_path_confined(reference, root)?;
+    let bytes = crate::root_guard::read_file_capped(&path, MAX_SEAL_FILE_BYTES, "seal file")?;
     let verdict = verify(&bytes, stamp).map_err(|err| format!("{}: {err}", path.display()))?;
     Ok((verdict.matches, verdict.actual))
 }

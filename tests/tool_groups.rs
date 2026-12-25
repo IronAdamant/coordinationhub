@@ -7,8 +7,9 @@ use std::process::{Command, Output, Stdio};
 
 /// The 50 tools of 0.8.0, `who`, the three handoff tools added in 1.1.0,
 /// `hand_back` and `get_hand_backs` added in 1.4.0, the six `seals`
-/// tools added in 1.5.0, and `validate_wave` + `seam_defect` added in 1.7.0.
-const TOTAL: usize = 64;
+/// tools added in 1.5.0, `validate_wave` + `seam_defect` added in 1.7.0,
+/// and `session_outcome` + `check_scope_expansion` + `wave_barrier`.
+const TOTAL: usize = 67;
 
 /// Run `serve-mcp` with the given switches; send initialize, tools/list and
 /// the given tool calls; return every reply line.

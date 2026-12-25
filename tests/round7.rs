@@ -118,8 +118,8 @@ fn ready_json_reports_tools_surface_and_commands() {
     assert_eq!(off_names, vec!["refresh_lock", "get_lock_status"]);
 
     let exposed = tools.get("exposed").and_then(Value::as_i64).unwrap();
-    // core(5) + locks(14 - 2) + tasks(9) + messages(13) = 39
-    assert_eq!(exposed, 39);
+    // core(5) + locks(17 - 2) + tasks(9) + messages(13) = 42
+    assert_eq!(exposed, 42);
 
     let commands: Vec<&str> = got
         .get("commands")
@@ -154,7 +154,7 @@ fn ready_json_reports_all_groups_on_by_default_and_invalid_env_error() {
     let hub = Hub::new("ready-default");
     let got = ready_json_with_env(&hub, &[]);
     let tools = got.get("tools").unwrap();
-    assert_eq!(tools.get("exposed").and_then(Value::as_i64), Some(64));
+    assert_eq!(tools.get("exposed").and_then(Value::as_i64), Some(67));
     assert!(tools
         .get("groups_off")
         .and_then(Value::as_array)

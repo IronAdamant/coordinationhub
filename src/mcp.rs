@@ -95,14 +95,21 @@ pub fn serve(
         let message = match read_frame(&mut reader) {
             Ok(Frame::Message(text)) => text,
             Ok(Frame::End) => break,
-            Ok(Frame::Refused(code, why, unread)) => {
+            Ok(Frame::Refused(id, code, why, unread)) => {
                 // Not a message this server can use: say why and keep
                 // serving. An oversized body is skipped, never stored.
-                send(&out, &error_response(Value::Null, code, &why))?;
+                send(&out, &error_response(id, code, &why))?;
                 if unread > 0 && skip_body(&mut reader, unread).is_err() {
                     break;
                 }
                 continue;
+            }
+            Ok(Frame::Fatal(code, why)) => {
+                // Framing is desynchronized (e.g. duplicate Content-Length or
+                // body larger than MAX_SKIP_BODY): emit error and close stream
+                // so unread bytes cannot be smuggled as a subsequent request.
+                send(&out, &error_response(Value::Null, code, &why))?;
+                break;
             }
             Err(err) => return Err(err.to_string()),
         };
@@ -117,6 +124,30 @@ pub fn serve(
                 continue;
             }
         };
+        if !matches!(parsed, Value::Object(_)) {
+            let _ = send(
+                &out,
+                &error_response(
+                    Value::Null,
+                    -32600,
+                    "JSON-RPC request must be a JSON object",
+                ),
+            );
+            continue;
+        }
+        if let Some(raw_id) = parsed.get("id") {
+            if !is_valid_jsonrpc_id(raw_id) {
+                let _ = send(
+                    &out,
+                    &error_response(
+                        Value::Null,
+                        -32600,
+                        "Invalid Request: id must be a string, number, or null",
+                    ),
+                );
+                continue;
+            }
+        }
         let id = parsed.get("id").cloned().unwrap_or(Value::Null);
         let method = parsed.get("method").and_then(Value::as_str).unwrap_or("");
         let is_note = parsed.get("id").is_none();
@@ -473,29 +504,158 @@ pub const MAX_FRAME: usize = crate::http::MAX_BODY;
 const MAX_HEADER_LINE: usize = 8 * 1024;
 const MAX_HEADER_LINES: usize = 32;
 
+/// Maximum prefix bytes kept when draining an oversized MCP frame so a
+/// primitive top-level `"id"` can be echoed in the `-32600` error reply (`C2-CB-1`).
+const MAX_ID_PREFIX_BYTES: usize = 8 * 1024;
+
+/// Returns `true` when `v` is a valid JSON-RPC 2.0 §4.1 `id` value (string,
+/// finite number, or null — never an object, array, or boolean).
+fn is_valid_jsonrpc_id(v: &Value) -> bool {
+    match v {
+        Value::Null | Value::Int(_) | Value::String(_) => true,
+        Value::Float(f) => f.is_finite(),
+        Value::Bool(_) | Value::Array(_) | Value::Object(_) => false,
+    }
+}
+
+/// Extract a primitive top-level `"id"` (string or finite number, NEVER an
+/// object/array/bool/null) from a truncated JSON-RPC prefix without recursion.
+fn extract_top_level_primitive_id(raw: &[u8]) -> Option<Value> {
+    let b = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
+    let skip_ws = |i: &mut usize| {
+        while matches!(b.get(*i), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+            *i += 1;
+        }
+    };
+    let scan_str = |mut i: usize| -> Option<usize> {
+        if b.get(i) != Some(&b'"') {
+            return None;
+        }
+        i += 1;
+        while i < b.len() {
+            match b[i] {
+                b'"' => return Some(i + 1),
+                b'\\' => i += 2,
+                _ => i += 1,
+            }
+        }
+        None
+    };
+
+    let mut i = 0usize;
+    skip_ws(&mut i);
+    if b.get(i) != Some(&b'{') {
+        return None;
+    }
+    i += 1;
+    loop {
+        skip_ws(&mut i);
+        if b.get(i) != Some(&b'"') {
+            return None;
+        }
+        let key_end = scan_str(i)?;
+        let key_raw = &b[i..key_end];
+        let is_id_key = key_raw == b"\"id\""
+            || (key_raw.len() <= 64
+                && key_raw.contains(&b'\\')
+                && std::str::from_utf8(key_raw)
+                    .ok()
+                    .and_then(|s| json::parse(s).ok())
+                    .is_some_and(|v| matches!(v, Value::String(ref k) if k == "id")));
+        i = key_end;
+        skip_ws(&mut i);
+        if b.get(i) != Some(&b':') {
+            return None;
+        }
+        i += 1;
+        skip_ws(&mut i);
+        let first = *b.get(i)?;
+        if is_id_key {
+            if first == b'"' {
+                let end = scan_str(i)?;
+                let mut after = end;
+                skip_ws(&mut after);
+                if after < b.len() && !matches!(b[after], b',' | b'}') {
+                    return None;
+                }
+                let s = std::str::from_utf8(&b[i..end]).ok()?;
+                let val = json::parse(s).ok()?;
+                return matches!(val, Value::String(_)).then_some(val);
+            }
+            if first == b'-' || first.is_ascii_digit() {
+                let start = i;
+                while i < b.len()
+                    && (b[i].is_ascii_digit() || matches!(b[i], b'-' | b'+' | b'.' | b'e' | b'E'))
+                {
+                    i += 1;
+                }
+                if i >= b.len() || !matches!(b[i], b' ' | b'\t' | b'\r' | b'\n' | b',' | b'}') {
+                    return None;
+                }
+                let s = std::str::from_utf8(&b[start..i]).ok()?;
+                let val = json::parse(s).ok()?;
+                return match val {
+                    Value::Int(_) => Some(val),
+                    Value::Float(f) if f.is_finite() => Some(val),
+                    _ => None,
+                };
+            }
+            return None;
+        }
+        let mut depth = 0usize;
+        loop {
+            match *b.get(i)? {
+                b'"' => i = scan_str(i)?,
+                b'{' | b'[' => {
+                    depth += 1;
+                    i += 1;
+                }
+                b'}' | b']' if depth > 0 => {
+                    depth -= 1;
+                    i += 1;
+                }
+                b',' | b'}' if depth == 0 => break,
+                b']' if depth == 0 => return None,
+                _ => i += 1,
+            }
+        }
+        if b[i] == b'}' {
+            return None;
+        }
+        i += 1;
+    }
+}
+
 /// What `read_frame` found on the stream.
 #[derive(Debug, PartialEq)]
 pub enum Frame {
     /// One message, as text.
     Message(String),
-    /// Something that is not a usable message: the JSON-RPC error code,
-    /// what is wrong, and how many body bytes the client announced that
-    /// are still unread (the caller answers first, then skips them).
-    Refused(i64, String, u64),
+    /// Something that is not a usable message: extracted primitive request `id`
+    /// (or `Value::Null`), the JSON-RPC error code, what is wrong, and how many
+    /// body bytes the client announced that are still unread (the caller answers
+    /// first, then skips them).
+    Refused(Value, i64, String, u64),
+    /// A framing violation that desynchronizes the stream (duplicate
+    /// Content-Length or body exceeding `MAX_SKIP_BODY`): emit the error
+    /// and close the stream so remaining bytes cannot be smuggled.
+    Fatal(i64, String),
     /// The client closed the stream.
     End,
 }
 
 enum Line {
     Text(Vec<u8>),
-    TooLong,
+    TooLong(Option<Value>),
     End,
 }
 
 /// One line of at most `cap` bytes, the line feed included. A longer line
-/// is read to its end and dropped, never kept in memory.
+/// keeps only the first `MAX_ID_PREFIX_BYTES` to recover a primitive `"id"`
+/// while draining the rest in constant memory.
 fn read_line(reader: &mut impl BufRead, cap: usize) -> io::Result<Line> {
     let mut line = Vec::new();
+    let mut prefix = Vec::new();
     let mut too_long = false;
     loop {
         let available = match reader.fill_buf() {
@@ -505,29 +665,40 @@ fn read_line(reader: &mut impl BufRead, cap: usize) -> io::Result<Line> {
         };
         if available.is_empty() {
             return Ok(if too_long {
-                Line::TooLong
+                Line::TooLong(extract_top_level_primitive_id(&prefix))
             } else if line.is_empty() {
                 Line::End
             } else {
                 Line::Text(line)
             });
         }
-        let (take, done) = match available.iter().position(|byte| *byte == b'\n') {
+        let nl = available.iter().position(|byte| *byte == b'\n');
+        let (take, done) = match nl {
             Some(at) => (at + 1, true),
             None => (available.len(), false),
         };
+        let content_len = nl.unwrap_or(take);
         if !too_long {
             if line.len() + take > cap {
                 too_long = true;
+                let keep = line.len().min(MAX_ID_PREFIX_BYTES);
+                prefix.extend_from_slice(&line[..keep]);
+                if prefix.len() < MAX_ID_PREFIX_BYTES {
+                    let need = (MAX_ID_PREFIX_BYTES - prefix.len()).min(content_len);
+                    prefix.extend_from_slice(&available[..need]);
+                }
                 line = Vec::new();
             } else {
                 line.extend_from_slice(&available[..take]);
             }
+        } else if prefix.len() < MAX_ID_PREFIX_BYTES {
+            let need = (MAX_ID_PREFIX_BYTES - prefix.len()).min(content_len);
+            prefix.extend_from_slice(&available[..need]);
         }
         reader.consume(take);
         if done {
             return Ok(if too_long {
-                Line::TooLong
+                Line::TooLong(extract_top_level_primitive_id(&prefix))
             } else {
                 Line::Text(line)
             });
@@ -541,8 +712,9 @@ fn read_line(reader: &mut impl BufRead, cap: usize) -> io::Result<Line> {
 pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Frame> {
     let first = match read_line(reader, MAX_FRAME)? {
         Line::End => return Ok(Frame::End),
-        Line::TooLong => {
+        Line::TooLong(id) => {
             return Ok(Frame::Refused(
+                id.unwrap_or(Value::Null),
                 -32600,
                 format!("message is longer than {MAX_FRAME} bytes; send a smaller request"),
                 0,
@@ -553,20 +725,30 @@ pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Frame> {
     if !is_header(&first) {
         return Ok(match String::from_utf8(first) {
             Ok(text) => Frame::Message(text),
-            Err(_) => Frame::Refused(-32700, "message is not UTF-8".into(), 0),
+            Err(_) => Frame::Refused(Value::Null, -32700, "message is not UTF-8".into(), 0),
         });
     }
     // A header block: every line up to the blank one.
-    let mut length: Option<Result<usize, String>> = None;
+    let mut length: Option<Result<usize, (String, bool)>> = None;
+    let mut duplicate_length = false;
     let mut line = first;
     for _ in 0..MAX_HEADER_LINES {
         let text = String::from_utf8_lossy(&line);
         let text = text.trim();
         if text.is_empty() {
+            if duplicate_length {
+                return Ok(Frame::Fatal(
+                    -32600,
+                    "content-length header appears more than once; closing desynchronized stream"
+                        .into(),
+                ));
+            }
             return match length {
                 Some(Ok(len)) => read_body(reader, len),
-                Some(Err(why)) => Ok(Frame::Refused(-32600, why, 0)),
+                Some(Err((why, true))) => Ok(Frame::Fatal(-32600, why)),
+                Some(Err((why, false))) => Ok(Frame::Refused(Value::Null, -32600, why, 0)),
                 None => Ok(Frame::Refused(
+                    Value::Null,
                     -32600,
                     "frame has header lines but no Content-Length; send Content-Length: <bytes>, a blank line, then the JSON".into(),
                     0,
@@ -575,25 +757,40 @@ pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Frame> {
         }
         if let Some((name, value)) = text.split_once(':') {
             if name.trim().eq_ignore_ascii_case("content-length") {
-                let value = value.trim();
-                length = Some(
-                    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
-                        value.parse::<usize>().map_err(|_| {
-                        format!("Content-Length {value} is larger than the {MAX_FRAME} bytes a frame may have")
-                    })
-                    } else {
-                        Err(format!(
-                            "Content-Length must be a whole number of bytes (got {})",
-                            json::dumps(&json::s(value.chars().take(40).collect::<String>()))
-                        ))
-                    },
-                );
+                if length.is_some() {
+                    duplicate_length = true;
+                } else {
+                    let value = value.trim();
+                    length = Some(
+                        if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+                            value.parse::<usize>().map_err(|_| {
+                                (
+                                    format!(
+                                        "Content-Length {value} is larger than the {MAX_FRAME} bytes a frame may have"
+                                    ),
+                                    true,
+                                )
+                            })
+                        } else {
+                            Err((
+                                format!(
+                                    "Content-Length must be a whole number of bytes (got {})",
+                                    json::dumps(&json::s(
+                                        value.chars().take(40).collect::<String>()
+                                    ))
+                                ),
+                                false,
+                            ))
+                        },
+                    );
+                }
             }
         }
         line = match read_line(reader, MAX_HEADER_LINE)? {
             Line::End => return Ok(Frame::End),
-            Line::TooLong => {
+            Line::TooLong(_) => {
                 return Ok(Frame::Refused(
+                    Value::Null,
                     -32600,
                     format!("frame header line is longer than {MAX_HEADER_LINE} bytes"),
                     0,
@@ -603,6 +800,7 @@ pub fn read_frame(reader: &mut impl BufRead) -> io::Result<Frame> {
         };
     }
     Ok(Frame::Refused(
+        Value::Null,
         -32600,
         format!("frame has more than {MAX_HEADER_LINES} header lines"),
         0,
@@ -621,13 +819,33 @@ fn is_header(line: &[u8]) -> bool {
             .all(|byte| byte.is_ascii_alphabetic() || *byte == b'-')
 }
 
+/// Maximum oversized Content-Length body drained before refusing without
+/// blocking stdin indefinitely (protects against multi-GB/TB DoS headers).
+const MAX_SKIP_BODY: usize = 4 * MAX_FRAME;
+
 fn read_body(reader: &mut impl BufRead, len: usize) -> io::Result<Frame> {
     if len > MAX_FRAME {
-        return Ok(Frame::Refused(
-            -32600,
-            format!("Content-Length {len} is larger than the {MAX_FRAME} bytes a frame may have; send a smaller request"),
-            len as u64,
-        ));
+        let msg = format!(
+            "Content-Length {len} is larger than the {MAX_FRAME} bytes a frame may have; send a smaller request"
+        );
+        if len > MAX_SKIP_BODY {
+            return Ok(Frame::Fatal(-32600, msg));
+        }
+        let want = len.min(MAX_ID_PREFIX_BYTES);
+        let mut prefix = Vec::with_capacity(want);
+        let mut chunk = [0_u8; 2048];
+        while prefix.len() < want {
+            let take = (want - prefix.len()).min(chunk.len());
+            match reader.read(&mut chunk[..take]) {
+                Ok(0) => break,
+                Ok(n) => prefix.extend_from_slice(&chunk[..n]),
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        let id = extract_top_level_primitive_id(&prefix).unwrap_or(Value::Null);
+        let unread = len.saturating_sub(prefix.len()) as u64;
+        return Ok(Frame::Refused(id, -32600, msg, unread));
     }
     let mut buf = vec![0_u8; len];
     match reader.read_exact(&mut buf) {
@@ -637,14 +855,15 @@ fn read_body(reader: &mut impl BufRead, len: usize) -> io::Result<Frame> {
     }
     Ok(match String::from_utf8(buf) {
         Ok(text) => Frame::Message(text),
-        Err(_) => Frame::Refused(-32700, "frame body is not UTF-8".into(), 0),
+        Err(_) => Frame::Refused(Value::Null, -32700, "frame body is not UTF-8".into(), 0),
     })
 }
 
 /// Reads and drops `bytes` of an oversized body, without holding them, so
 /// the next frame starts where it should.
 pub fn skip_body(reader: &mut impl BufRead, bytes: u64) -> io::Result<()> {
-    io::copy(&mut reader.by_ref().take(bytes), &mut io::sink()).map(|_| ())
+    let capped = bytes.min(MAX_SKIP_BODY as u64);
+    io::copy(&mut reader.by_ref().take(capped), &mut io::sink()).map(|_| ())
 }
 
 fn write_frame(out: &mut impl Write, value: &Value) -> Result<(), String> {

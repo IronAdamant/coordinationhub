@@ -135,6 +135,33 @@ pub fn acquire(
     attempt: i64,
 ) -> Value {
     let norm = normalize_path(document_path, project_root);
+    // Zero-Reuse Failed-Agent Ratchet (Idea 1.10): permanently locked-out
+    // failed sessions must never acquire locks directly.
+    if let Some(blocked) = crate::ratchet::blocked_session(state, agent_id) {
+        return json::obj(vec![
+            ("acquired", json::b(false)),
+            ("error", json::s("zero_reuse_ratchet")),
+            ("reason", json::s("zero_reuse_ratchet")),
+            ("document_path", json::s(&norm)),
+            ("agent_id", json::s(agent_id)),
+            ("previous_outcome", json::s(&blocked.outcome)),
+            (
+                "resume_block_reason",
+                json::opt_string(&blocked.resume_block_reason),
+            ),
+            ("directive", json::s("SPAWN_FRESH_WORKER")),
+            ("attempts", json::i(attempt)),
+        ]);
+    }
+    // 2-Phase KEEP Barrier (Idea 1.12): refuse mutating locks while a repo-wide
+    // commit-pause lock is active or another wave sits in WAVE_VERIFIED.
+    if let Some(mut barrier) = crate::wave_barrier::lock_barrier_refusal(state, agent_id) {
+        if let Value::Object(pairs) = &mut barrier {
+            pairs.push(("document_path".into(), json::s(&norm)));
+            pairs.push(("attempts".into(), json::i(attempt)));
+        }
+        return barrier;
+    }
     // A path under a superseded plan area is never locked, not even with
     // force: the plan says the work there must not be resumed.
     if let Some(area) = crate::act_seal::superseded_for(state, &norm) {
@@ -411,6 +438,27 @@ pub fn acquire_many(
 ) -> Value {
     let worktree = project_root.map(util::path_str);
     let now = util::now();
+    if let Some(blocked) = crate::ratchet::blocked_session(state, agent_id) {
+        return json::obj(vec![
+            ("acquired", json::b(false)),
+            ("error", json::s("zero_reuse_ratchet")),
+            ("reason", json::s("zero_reuse_ratchet")),
+            ("agent_id", json::s(agent_id)),
+            ("previous_outcome", json::s(&blocked.outcome)),
+            (
+                "resume_block_reason",
+                json::opt_string(&blocked.resume_block_reason),
+            ),
+            ("directive", json::s("SPAWN_FRESH_WORKER")),
+            ("attempts", json::i(attempt)),
+        ]);
+    }
+    if let Some(mut barrier) = crate::wave_barrier::lock_barrier_refusal(state, agent_id) {
+        if let Value::Object(pairs) = &mut barrier {
+            pairs.push(("attempts".into(), json::i(attempt)));
+        }
+        return barrier;
+    }
     let mut blocked: Vec<(String, Blocked)> = Vec::new();
     if !best_effort {
         for (_, norm) in paths {
@@ -907,7 +955,7 @@ fn segment_patterns_overlap(a_str: &str, b_str: &str) -> bool {
 /// Exact product-automaton intersection of two normalized segment-glob lists
 /// (`**` = 0+ segments, single-segment `*`/`?`), matching directory-prefix
 /// semantics (trailing `**` already appended by caller).
-fn path_patterns_overlap(a: &[&str], b: &[&str]) -> bool {
+pub(crate) fn path_patterns_overlap(a: &[&str], b: &[&str]) -> bool {
     let rows = a.len() + 1;
     let cols = b.len() + 1;
     let mut seen = vec![false; rows * cols * 2];
@@ -1224,25 +1272,142 @@ pub fn wave_verdict(
     json::obj(reply)
 }
 
+/// Attaches Idea 1.11 `prod_writer != test_writer` and upstream-wave-committed
+/// prerequisite checks onto a base `wave_verdict` reply.
+pub fn attach_wave_governance(
+    mut reply: Value,
+    members: &[WaveMember],
+    roles: &[(String, Option<String>)],
+    state: Option<&State>,
+    args: &Value,
+    project_root: Option<&Path>,
+) -> Value {
+    let with_roles: Vec<(String, Option<String>, Vec<String>)> = members
+        .iter()
+        .map(|(id, scope)| {
+            let role = roles
+                .iter()
+                .find(|(aid, _)| aid == id)
+                .and_then(|(_, r)| r.clone());
+            (id.clone(), role, scope.clone())
+        })
+        .collect();
+    let prod_test =
+        crate::seam_waves::check_prod_test_separation_in_root(&with_roles, project_root);
+    let upstream_wave = args
+        .get("upstream_wave_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let seam_path = args
+        .get("seam_handoff_path")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let req_committed = args
+        .get("require_upstream_committed")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let upstream_issues = if upstream_wave.is_some() || seam_path.is_some() {
+        let empty_state = State::default();
+        let st = state.unwrap_or(&empty_state);
+        crate::seam_waves::check_upstream_prerequisites(
+            st,
+            upstream_wave,
+            seam_path,
+            req_committed,
+            project_root,
+        )
+    } else {
+        Vec::new()
+    };
+    if let Value::Object(pairs) = &mut reply {
+        if !prod_test.is_empty() || !upstream_issues.is_empty() {
+            for (k, v) in pairs.iter_mut() {
+                if k == "valid" {
+                    *v = json::b(false);
+                }
+            }
+        }
+        if !prod_test.is_empty() {
+            pairs.push(("prod_test_violations".into(), json::arr(prod_test)));
+        }
+        if !upstream_issues.is_empty() {
+            pairs.push(("upstream_issues".into(), json::arr(upstream_issues)));
+        }
+    }
+    reply
+}
+
+/// Reads optional `role` strings from an explicit `validate_wave` `agents` array.
+pub fn wave_roles_from_args(args: &Value) -> Vec<(String, Option<String>)> {
+    args.get("agents")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item.get("agent_id").and_then(Value::as_str)?;
+                    let role = item
+                        .get("role")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_string);
+                    Some((id.to_string(), role))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Reads declared `role` strings for active agents from store responsibilities.
+pub fn wave_roles_from_state(state: &State) -> Vec<(String, Option<String>)> {
+    state
+        .agents
+        .iter()
+        .filter(|a| a.status == "active")
+        .map(|a| {
+            let role = state
+                .responsibilities
+                .iter()
+                .find(|r| r.agent_id == a.agent_id)
+                .and_then(|r| r.role.clone());
+            (a.agent_id.clone(), role)
+        })
+        .collect()
+}
+
 /// Pre-wave static write-set disjointness check (`validate_wave`).
 ///
-/// Accepts either an explicit `agents: [{agent_id, scope[]}, ...]` candidate
+/// Accepts either an explicit `agents: [{agent_id, scope[], role?}, ...]` candidate
 /// list (before wave dispatch) or omits `agents` to check every active
 /// registered agent. Returns exact overlapping pairs whenever two agents'
-/// scope globs can match a common path; an agent with no scope overlaps all.
+/// scope globs can match a common path, enforces `prod_writer != test_writer`,
+/// and checks optional upstream-wave-committed / seam-handoff prerequisites.
 pub fn validate_wave(
     state: &State,
     args: &Value,
     project_root: Option<&Path>,
 ) -> Result<Value, String> {
-    Ok(match wave_members_from_args(args)? {
-        Some(members) => wave_verdict(&members, project_root, None),
+    let (members, roles, empty_why) = match wave_members_from_args(args)? {
+        Some(members) => (members, wave_roles_from_args(args), None),
         None => {
             let members = wave_members_from_state(state);
             check_wave_size(&members)?;
-            wave_verdict(&members, project_root, Some(NO_ACTIVE_AGENTS))
+            (
+                members,
+                wave_roles_from_state(state),
+                Some(NO_ACTIVE_AGENTS),
+            )
         }
-    })
+    };
+    let verdict = wave_verdict(&members, project_root, empty_why);
+    Ok(attach_wave_governance(
+        verdict,
+        &members,
+        &roles,
+        Some(state),
+        args,
+        project_root,
+    ))
 }
 
 /// `why_empty` when the store has no active agent.
@@ -1871,7 +2036,15 @@ pub fn prune_notifications(
     // (housekeeping keeps them too).
     let (kept, mut events): (Vec<_>, Vec<_>) = std::mem::take(&mut state.hub_events)
         .into_iter()
-        .partition(|row| row.topic == "seam.defect");
+        .partition(|row| {
+            matches!(
+                row.topic.as_str(),
+                "seam.defect"
+                    | crate::ratchet::SESSION_TOPIC
+                    | crate::wave_barrier::WAVE_BARRIER_TOPIC
+                    | crate::wave_barrier::COMMIT_PAUSE_TOPIC
+            )
+        });
     if let Some(age) = max_age {
         let cutoff = now - age;
         state.notifications.retain(|row| row.created_at >= cutoff);

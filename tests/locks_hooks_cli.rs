@@ -1027,7 +1027,8 @@ fn scan_finds_rust_skips_target_and_symlinked_dirs() {
 #[test]
 fn oversized_spec_and_suite_files_are_refused() {
     let (mut engine, dir) = engine("caps");
-    let big = dir.join("big.json");
+    let proj = dir.join("proj");
+    let big = proj.join("big.json");
     let mut text = String::from("{\"agents\":[],\"pad\":\"");
     text.push_str(&"a".repeat(1024 * 1024));
     text.push_str("\"}");
@@ -1040,7 +1041,7 @@ fn oversized_spec_and_suite_files_are_refused() {
     assert_eq!(spec.get("loaded"), Some(&json::b(false)));
     let err = spec.get("error").and_then(Value::as_str).unwrap();
     assert!(err.contains("bytes; the limit is 1048576 bytes"), "{err}");
-    let huge = dir.join("huge.json");
+    let huge = proj.join("huge.json");
     let file = std::fs::File::create(&huge).unwrap();
     file.set_len(16 * 1024 * 1024 + 1).unwrap();
     let suite = ok(

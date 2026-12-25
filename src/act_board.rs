@@ -2339,6 +2339,39 @@ pub fn update_agent_status(
             ("error", json::s(format!("Agent not found: {agent_id}"))),
         ]);
     }
+    if let Some(ref items) = scope {
+        if items
+            .iter()
+            .any(|p| crate::seam_waves::has_parent_traversal(p))
+        {
+            return json::obj(vec![
+                ("updated", json::b(false)),
+                (
+                    "error",
+                    json::s("scope_parent_traversal: '..' is forbidden in agent scope"),
+                ),
+            ]);
+        }
+        let existing_role = state
+            .responsibilities
+            .iter()
+            .find(|row| row.agent_id == agent_id)
+            .and_then(|row| row.role.clone());
+        if existing_role.is_some() {
+            let violations = crate::seam_waves::check_prod_test_separation(&[(
+                agent_id.to_string(),
+                existing_role,
+                items.clone(),
+            )]);
+            if !violations.is_empty() {
+                return json::obj(vec![
+                    ("updated", json::b(false)),
+                    ("error", json::s("prod_test_separation_violation")),
+                    ("prod_test_violations", json::arr(violations)),
+                ]);
+            }
+        }
+    }
     let now = util::now();
     let current_task = truncate(current_task, max_task());
     if state
