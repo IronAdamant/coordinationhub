@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - 2026-12-26
+
+### Added
+- **Session Ratchet, Wave Barriers & Seam Handoffs (`src/wave_barrier.rs`, `src/seam_waves.rs`):** Added wave-level commit pauses, confined seam-handoff verification, real git-HEAD verification on `advance_head`, 5-state `health` in `ready --json`, per-call `project_root`, and compact-by-default MCP output.
+- **Embedded `Velum v0.3.6` subset (`src/velum/`, 8 files, `stamp=3245656a...`):** Verified verbatim via `velum embed-check src/velum`.
+
+### Security & Hardening (QA Passes #1/#2, Combined Suites #1/#2, Meta-Reviews #1/#2)
+- **MCP Framing & Trusted Git (`src/mcp.rs`, `src/git_exec.rs`):** Retains `8 KiB` prefix on oversized (`>1 MB`) newline and bounded `Content-Length` frames to echo top-level primitive `"id"` in `-32600` (keeping fatal smuggling refusal above `MAX_SKIP_BODY`), rejects non-primitive `id` with `-32600` + `"id": null`, applies pure-Rust local-first Windows `core.autocrlf` (UTF-8 BOM, bare booleans, main-worktree `worktreeConfig`, bounded `File::take` reads) alongside trusted OS `git` and `GIT_*` scrubbing, and splits new integration tests strictly `<500` executable LOC (`298` tests).
+
 ## [1.8.0] - 2026-12-18
 
 ### Added
