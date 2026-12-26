@@ -23,6 +23,9 @@ pub const MAX_COORDINATOR_DEPTH: usize = 2;
 /// `MAX_AGENT_ID_CHARS` or holds a control character or line break. Any
 /// other character is allowed, as before.
 pub fn check_agent_id(field: &str, id: &str) -> Result<(), String> {
+    if id.trim().is_empty() {
+        return Err(format!("{field} must not be empty"));
+    }
     let count = id.chars().count();
     if count > MAX_AGENT_ID_CHARS {
         return Err(format!(
@@ -40,15 +43,43 @@ pub fn check_agent_id(field: &str, id: &str) -> Result<(), String> {
             at + 1
         ));
     }
+    if id.contains("..") || id.contains('\\') || id.starts_with('/') {
+        return Err(format!(
+            "{field} contains a disallowed path traversal or root prefix ({id:?}); use a plain agent identifier"
+        ));
+    }
     Ok(())
 }
 
 /// `check_agent_id` for the IDs a `register_agent` call names.
 pub fn check_agent_ids(args: &Value) -> Result<(), String> {
-    for field in ["agent_id", "parent_id"] {
+    check_all_agent_ids("register_agent", args)
+}
+
+/// Validates every agent-identifier field across all CoordinationHub tools and CLI
+/// commands so path traversal (`..`), slashes/backslashes, and control characters
+/// are rejected uniformly (not only on `register_agent`).
+pub fn check_all_agent_ids(tool: &str, args: &Value) -> Result<(), String> {
+    const FIELDS: &[&str] = &[
+        "agent_id",
+        "parent_id",
+        "from_agent",
+        "to_agent",
+        "owner",
+        "claimed_by",
+        "locked_by",
+        "reporter",
+        "reviewer",
+        "worker_id",
+        "target_agent",
+    ];
+    for field in FIELDS {
         if let Some(id) = args.get(field).and_then(Value::as_str) {
+            if tool != "register_agent" && id.is_empty() {
+                continue;
+            }
             check_agent_id(field, id)
-                .map_err(|err| format!("Input validation error: register_agent: {err}"))?;
+                .map_err(|err| format!("Input validation error: {tool}: {err}"))?;
         }
     }
     Ok(())

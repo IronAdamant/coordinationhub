@@ -330,6 +330,7 @@ fn core_cannot_be_disabled() {
 #[test]
 fn the_cli_is_unaffected() {
     let base = std::env::temp_dir().join(format!("chub-groups-cli-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
     let out = Command::new(env!("CARGO_BIN_EXE_coordinationhub"))
         .args(["acquire-lock", "a.md", "x", "--json", "--storage-dir"])
         .arg(base.join("store"))

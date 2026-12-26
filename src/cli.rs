@@ -179,6 +179,12 @@ fn has(flags: &Flags, key: &str) -> bool {
     flags.bools.iter().any(|item| item == key)
 }
 
+fn allow_home_root_env() -> bool {
+    std::env::var("MEM_HARNESS_ALLOW_HOME_ROOT")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
 fn run_serve_mcp(flags: Flags) -> i32 {
     // As in 0.8.0: the flags win, then COORDINATIONHUB_STORAGE_DIR and
     // COORDINATIONHUB_PROJECT_ROOT (handy in MCP client configs).
@@ -196,6 +202,7 @@ fn run_serve_mcp(flags: Flags) -> i32 {
         .project
         .clone()
         .or_else(|| from_env("COORDINATIONHUB_PROJECT_ROOT"));
+    let allow_home = has(&flags, "allow_home_root") || allow_home_root_env();
     // COORDINATIONHUB_TOOLS / COORDINATIONHUB_DISABLE: a bad name stops the
     // server with one line and exit code 2, so the client shows it failed.
     let switches = match crate::groups::EnvSwitches::from_env() {
@@ -205,7 +212,7 @@ fn run_serve_mcp(flags: Flags) -> i32 {
             return 2;
         }
     };
-    match mcp::serve(storage, project, &flags.namespace, switches) {
+    match mcp::serve_with_options(storage, project, allow_home, &flags.namespace, switches) {
         Ok(()) => 0,
         Err(err) => {
             eprintln!("Error: {err}");

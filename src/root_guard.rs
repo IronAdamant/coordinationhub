@@ -70,9 +70,8 @@ pub fn resolve_project_root(
             Err(err) => Err(err.to_string()),
         };
     }
-    let Ok(cwd) = std::env::current_dir() else {
-        return Ok(None);
-    };
+    let cwd = std::env::current_dir()
+        .map_err(|e| format!("cannot determine current working directory: {e}"))?;
     match root::discover_git_root(&cwd, allow_home_root) {
         Ok(git_root) => Ok(Some(git_root)),
         Err(RootError::NotGitRepo(_)) => Ok(None),

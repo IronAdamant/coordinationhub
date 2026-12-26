@@ -157,9 +157,7 @@ impl Engine {
         }
         // Checked for the CLI too, which skips the schema.
         act_lock::check_region_args(tool, args)?;
-        if tool == "register_agent" {
-            act_identity::check_agent_ids(args)?;
-        }
+        act_identity::check_all_agent_ids(tool, args)?;
         if tool == "who" {
             self.store.begin()?;
             if let Some(id) = act_identity::caller_of("who", args) {

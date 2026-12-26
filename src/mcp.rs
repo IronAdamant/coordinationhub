@@ -73,7 +73,22 @@ pub fn serve(
     namespace: &str,
     switches: EnvSwitches,
 ) -> Result<(), String> {
-    let opened = Engine::open(storage.as_deref(), project.as_deref(), namespace)?;
+    serve_with_options(storage, project, false, namespace, switches)
+}
+
+pub fn serve_with_options(
+    storage: Option<PathBuf>,
+    project: Option<PathBuf>,
+    allow_home_root: bool,
+    namespace: &str,
+    switches: EnvSwitches,
+) -> Result<(), String> {
+    let opened = Engine::open_with_options(
+        storage.as_deref(),
+        project.as_deref(),
+        allow_home_root,
+        namespace,
+    )?;
     let root = opened
         .project_root
         .clone()
@@ -82,7 +97,12 @@ pub fn serve(
     let mut agents = AgentsFile::new(&root);
     let mut surface = Surface::resolve(&switches, agents.text().as_deref());
     let mut initialized = false;
-    let waits = Arc::new(Waits::new(storage, project, namespace));
+    let waits = Arc::new(Waits::new_with_options(
+        storage,
+        project,
+        allow_home_root,
+        namespace,
+    ));
     let engine = Arc::new(Mutex::new(opened));
     crate::house::spawn(engine.clone());
     let stdin = io::stdin();

@@ -24,6 +24,7 @@ const SPARE: usize = 4;
 pub struct Waits {
     storage: Option<PathBuf>,
     project: Option<PathBuf>,
+    allow_home_root: bool,
     namespace: String,
     spare: Mutex<Vec<Engine>>,
     running: AtomicUsize,
@@ -31,9 +32,19 @@ pub struct Waits {
 
 impl Waits {
     pub fn new(storage: Option<PathBuf>, project: Option<PathBuf>, namespace: &str) -> Waits {
+        Self::new_with_options(storage, project, false, namespace)
+    }
+
+    pub fn new_with_options(
+        storage: Option<PathBuf>,
+        project: Option<PathBuf>,
+        allow_home_root: bool,
+        namespace: &str,
+    ) -> Waits {
         Waits {
             storage,
             project,
+            allow_home_root,
             namespace: namespace.to_string(),
             spare: Mutex::new(Vec::new()),
             running: AtomicUsize::new(0),
@@ -83,9 +94,10 @@ impl Waits {
         let reused = self.spare.lock().ok().and_then(|mut spare| spare.pop());
         let mut engine = match reused {
             Some(engine) => engine,
-            None => Engine::open(
+            None => Engine::open_with_options(
                 self.storage.as_deref(),
                 self.project.as_deref(),
+                self.allow_home_root,
                 &self.namespace,
             )?,
         };
